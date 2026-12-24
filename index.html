@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vanar Order Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --line:#2a3a4a; --txt:#e8eef4; --mut:#93a4b5;
+          --green:#1fbf75; --red:#ef5350; --amber:#f5b041; --blue:#4f8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Segoe UI, Arial, sans-serif; background:var(--bg); color:var(--txt); font-size:15px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:20px; margin:0 12px 0 0; }
+  .pill { padding:5px 12px; border-radius:20px; font-weight:600; font-size:13px; }
+  .practice { background:#3d3417; color:var(--amber); }
+  .live { background:#3d1717; color:var(--red); }
+  .ok { background:#123526; color:var(--green); }
+  .bad { background:#3d1717; color:var(--red); }
+  .grey { background:#25313d; color:var(--mut); }
+  main { padding:16px 20px; display:grid; gap:16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:600; font-size:13px; }
+  button { border:0; border-radius:8px; padding:9px 16px; font-weight:700; cursor:pointer; font-size:14px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .place { background:var(--green); color:#03170d; font-size:16px; padding:11px 22px; }
+  .exitall { background:var(--red); color:white; font-size:16px; padding:11px 22px; }
+  .plain { background:#2a3a4a; color:var(--txt); }
+  .warn { color:var(--amber); }
+  .err { color:var(--red); }
+  .good { color:var(--green); }
+  .mut { color:var(--mut); font-size:13px; }
+  input { background:#0f1720; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 8px; width:100%; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  label { font-size:12px; color:var(--mut); display:block; margin-bottom:3px; }
+  details summary { cursor:pointer; font-weight:700; }
+  #msg { position:fixed; bottom:18px; right:18px; max-width:520px; padding:12px 16px; border-radius:8px; display:none; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vanar Order Dashboard</h1>
+  <span id="modePill" class="pill grey">…</span>
+  <span id="loginPill" class="pill grey">…</span>
+  <span id="countPill" class="pill grey">…</span>
+  <span id="timePill" class="pill grey">…</span>
+  <span id="verPill" class="pill grey"></span>
+  <span style="flex:1"></span>
+  <button class="exitall" id="exitAllBtn" onclick="exitAll()">Exit all</button>
+</header>
+
+<main>
+  <section>
+    <h2>Ready trades <span class="mut">(filled in for you; nothing is sent until you press Place)</span></h2>
+    <table>
+      <thead><tr><th>Option</th><th>Qty</th><th>Buy at</th><th>Stop / Target (option)</th>
+        <th>Stock levels (Vanar)</th><th>Live prices</th><th>Status</th><th></th></tr></thead>
+      <tbody id="tradeRows"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Open positions <span class="mut">(from Fyers)</span></h2>
+    <table>
+      <thead><tr><th>Symbol</th><th>Qty</th><th>Avg buy</th><th>Now</th><th>Profit / loss</th><th>Move stop / target (option price)</th><th></th></tr></thead>
+      <tbody id="posRows"><tr><td colspan="7" class="mut">Log in to Fyers to see positions.</td></tr></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Today's orders <span class="mut">(from Fyers)</span></h2>
+    <table>
+      <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Status</th><th></th></tr></thead>
+      <tbody id="ordRows"><tr><td colspan="7" class="mut">—</td></tr></tbody>
+    </table>
+  </section>
+
+  <section>
+    <details id="addBox">
+      <summary>Add a ready trade</summary>
+      <p class="mut">Option prices are what Fyers uses for the stop and target. Stock levels are shown for checking only.</p>
+      <div class="grid">
+        <div><label>Stock (e.g. TCS)</label><input id="f_stock"></div>
+        <div><label>CE or PE</label><input id="f_opt"></div>
+        <div><label>Strike (e.g. 2500)</label><input id="f_strike"></div>
+        <div><label>Expiry (e.g. 26JAN)</label><input id="f_expiry"></div>
+        <div><label>Quantity (1 lot)</label><input id="f_qty"></div>
+        <div><label>Buy price (option)</label><input id="f_limit"></div>
+        <div><label>Stop-loss (option)</label><input id="f_sl"></div>
+        <div><label>Target (option)</label><input id="f_target"></div>
+        <div><label>Stock entry</label><input id="f_stock_entry"></div>
+        <div><label>Stock stop</label><input id="f_stock_sl"></div>
+        <div><label>Stock TP1</label><input id="f_stock_tp1"></div>
+        <div><label>Stock TP2</label><input id="f_stock_tp2"></div>
+      </div>
+      <div style="margin-top:8px"><label>Note</label><input id="f_note"></div>
+      <p><button class="plain" onclick="addTrade()">Add to ready trades</button></p>
+    </details>
+  </section>
+
+  <section>
+    <details id="setBox">
+      <summary>Settings and daily login</summary>
+      <p class="mut">Your App ID and Secret stay in the data folder on this computer only.</p>
+      <div class="grid">
+        <div><label>Fyers App ID (e.g. XB12345-100)</label><input id="s_app"></div>
+        <div><label>Secret key</label><input id="s_secret" type="password" placeholder="saved, type only to change"></div>
+        <div style="grid-column:span 2"><label>Redirect URL (same as in Fyers)</label><input id="s_redirect"></div>
+        <div style="grid-column:span 2"><label>GitHub update key (only needed for the Update button)</label>
+          <input id="s_gh" type="password" placeholder="type only to add or change"></div>
+      </div>
+      <p><button class="plain" onclick="saveSettings()">Save settings</button></p>
+      <hr style="border-color:#2a3a4a">
+      <p><button class="plain" onclick="login()">Log in to Fyers</button>
+         <span class="mut">Do this once every trading morning.</span></p>
+      <p class="mut">If you land on another page after logging in, copy that page's whole address and paste it here:</p>
+      <div style="display:flex; gap:8px"><input id="s_code" placeholder="paste the address with auth_code=…">
+        <button class="plain" onclick="loginCode()">Finish login</button></div>
+      <hr style="border-color:#2a3a4a">
+      <p><button class="plain" onclick="updateCode()">Update dashboard</button>
+        <span class="mut">Gets Claude's latest version. Your settings, login and trades are kept.</span></p>
+      <hr style="border-color:#2a3a4a">
+      <p>Mode: <button class="plain" id="modeBtn" onclick="toggleMode()">…</button>
+        <span class="mut">Practice sends nothing to Fyers. Live sends real orders when you press Place.</span></p>
+    </details>
+  </section>
+</main>
+<div id="msg"></div>
+
+<script>
+const KEY = "__SESSION_KEY__";
+let S = null, LIVE = {positions:[], orders:[], quotes:{}};
+
+async function api(path, body) {
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-Dash-Key":KEY},
+                               body: JSON.stringify(body || {})});
+  return r.json();
+}
+function show(text, kind) {
+  const m = document.getElementById("msg");
+  m.textContent = text; m.style.display = "block";
+  m.style.background = kind === "err" ? "#5a1d1d" : kind === "warn" ? "#4a3b12" : "#14402b";
+  clearTimeout(m._t); m._t = setTimeout(() => m.style.display = "none", 9000);
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function n(x) { return x === undefined || x === null || x === "" ? "—" : x; }
+
+function stockFlag(t, lp) {
+  if (lp == null || !t.stock_sl) return "";
+  const sl = +t.stock_sl, tp1 = +t.stock_tp1;
+  if (t.opt === "PE") {
+    if (lp >= sl) return '<div class="err">Stock is past its stop</div>';
+    if (tp1 && lp <= tp1) return '<div class="good">Stock reached TP1</div>';
+  } else {
+    if (lp <= sl) return '<div class="err">Stock is past its stop</div>';
+    if (tp1 && lp >= tp1) return '<div class="good">Stock reached TP1</div>';
+  }
+  return "";
+}
+
+function render() {
+  if (!S) return;
+  const mp = document.getElementById("modePill");
+  mp.className = "pill " + (S.practice ? "practice" : "live");
+  mp.textContent = S.practice ? "PRACTICE MODE (nothing is sent)" : "LIVE MODE (real orders)";
+  document.getElementById("modeBtn").textContent = S.practice ? "Switch to LIVE" : "Switch to PRACTICE";
+  const lg = document.getElementById("loginPill");
+  lg.className = "pill " + (S.logged_in ? "ok" : "bad");
+  lg.textContent = S.logged_in ? "Fyers: logged in today" : "Fyers: not logged in";
+  const cp = document.getElementById("countPill");
+  cp.className = "pill " + (S.placed >= S.cap ? "bad" : "grey");
+  cp.textContent = `Trades placed today: ${S.placed} of ${S.cap}`;
+  const tp = document.getElementById("timePill");
+  tp.className = "pill " + (!S.market.open ? "bad" : S.market.entry_window ? "ok" : "practice");
+  tp.textContent = S.market.time + (S.market.open ? (S.market.entry_window ? " · entry time" : " · outside 10 am–1 pm") : " · market closed");
+  document.getElementById("verPill").textContent = "version " + S.version;
+  if (document.activeElement.id !== "s_app") document.getElementById("s_app").value = S.app_id;
+  if (document.activeElement.id !== "s_redirect") document.getElementById("s_redirect").value = S.redirect_uri;
+
+  const rows = S.trades.slice().reverse().map(t => {
+    const sq = LIVE.quotes[`NSE:${t.stock.toUpperCase()}-EQ`], oq = LIVE.quotes[t.symbol];
+    const ready = t.status === "ready";
+    const can = ready && !t.problems.length && S.placed < S.cap;
+    return `<tr>
+      <td><b>${esc(t.stock)} ${esc(t.strike)} ${esc(t.opt)}</b><div class="mut">${esc(t.symbol)}</div>
+          <div class="mut">added ${esc(t.added)} ${esc(t.note)}</div></td>
+      <td>${esc(t.qty)}</td>
+      <td><b>₹${esc(t.limit)}</b></td>
+      <td>SL ₹${esc(t.sl)}<br>Target ₹${esc(t.target)}</td>
+      <td class="mut">Entry ${n(t.stock_entry)}<br>Stop ${n(t.stock_sl)}<br>TP1 ${n(t.stock_tp1)} · TP2 ${n(t.stock_tp2)}</td>
+      <td>Stock ${n(sq)}<br>Option ${n(oq)}${stockFlag(t, sq)}</td>
+      <td>${esc(t.status)}${t.order_id ? `<div class="mut">#${esc(t.order_id)}</div>` : ""}
+          ${t.problems.length && ready ? `<div class="err">${esc(t.problems.join("; "))}</div>` : ""}</td>
+      <td>${ready ? `<button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
+          <div style="margin-top:6px"><button class="plain" onclick="skip('${t.id}')">Skip</button></div>` : ""}</td></tr>`;
+  });
+  document.getElementById("tradeRows").innerHTML = rows.join("") ||
+    '<tr><td colspan="8" class="mut">No ready trades yet.</td></tr>';
+}
+
+function renderLive() {
+  const pos = (LIVE.positions || []).filter(p => +p.netQty !== 0 || p.realized_profit);
+  document.getElementById("posRows").innerHTML = pos.map(p => {
+    const open = +p.netQty !== 0;
+    const pl = +(p.pl ?? 0);
+    return `<tr><td>${esc(p.symbol)}</td><td>${esc(p.netQty)}</td><td>${esc(p.buyAvg ?? p.netAvg)}</td>
+      <td>${esc(p.ltp)}</td><td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}</td>
+      <td>${open ? `<div style="display:flex;gap:6px"><input placeholder="new stop" id="sl_${esc(p.id)}" style="width:90px">
+          <input placeholder="new target" id="tg_${esc(p.id)}" style="width:90px">
+          <button class="plain" onclick="legs('${esc(p.id)}', ${+(p.buyAvg ?? p.netAvg)})">Update</button></div>` : ""}</td>
+      <td>${open ? `<button class="exitall" style="padding:8px 14px;font-size:14px" onclick="exitOne('${esc(p.id)}')">Exit</button>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="mut">${S && S.logged_in ? "No positions today." : "Log in to Fyers to see positions."}</td></tr>`;
+
+  const st = {1:"Cancelled",2:"Filled",4:"Sending",5:"Rejected",6:"Pending",7:"Expired"};
+  document.getElementById("ordRows").innerHTML = (LIVE.orders || []).slice().reverse().map(o => `<tr>
+      <td>${esc((o.orderDateTime || "").slice(-8))}</td><td>${esc(o.symbol)}</td><td>${o.side == 1 ? "Buy" : "Sell"}</td>
+      <td>${esc(o.qty)}</td><td>${esc(o.tradedPrice || o.limitPrice || o.stopPrice)}</td>
+      <td>${esc(st[o.status] || o.status)}<div class="mut">${esc(o.message || "")}</div></td>
+      <td>${o.status == 6 ? `<button class="plain" onclick="cancelOrd('${esc(o.id)}')">Cancel</button>` : ""}</td></tr>`).join("")
+    || '<tr><td colspan="7" class="mut">—</td></tr>';
+}
+
+async function refresh() {
+  const r = await api("/api/state");
+  if (r.ok) { S = r; render(); }
+}
+async function refreshLive() {
+  if (!S || !S.logged_in) { renderLive(); return; }
+  const r = await api("/api/live");
+  if (r.ok) { LIVE = r; render(); renderLive(); }
+}
+
+async function placeTrade(id) {
+  const t = S.trades.find(x => x.id === id);
+  const live = !S.practice;
+  const oq = LIVE.quotes[t.symbol];
+  const text = `${live ? "PLACE A REAL ORDER" : "Practice (nothing will be sent)"}\n\n` +
+    `BUY ${t.qty} × ${t.symbol}\nLimit price ₹${t.limit}` + (oq ? ` (now ₹${oq})` : "") +
+    `\nStop-loss ₹${t.sl}   Target ₹${t.target}\nCost about ₹${(t.qty * t.limit).toFixed(0)}\n\nPress OK to ${live ? "send it to Fyers" : "practise"}.`;
+  if (!confirm(text)) return;
+  const r = await api("/api/place", {id});
+  if (r.ok) show(r.message, r.practice ? "warn" : "ok"); else show(r.error, "err");
+  refresh(); setTimeout(refreshLive, 1500);
+}
+async function skip(id) { await api("/api/skip", {id}); refresh(); }
+async function exitAll() {
+  if (!confirm(S && !S.practice ? "EXIT ALL open positions now and cancel pending orders?" : "Practice: Exit all (nothing will be sent)?")) return;
+  const r = await api("/api/exit_all");
+  show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); setTimeout(refreshLive, 1500);
+}
+async function exitOne(id) {
+  if (!confirm(`Exit ${id} now?`)) return;
+  const r = await api("/api/exit", {id});
+  show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); setTimeout(refreshLive, 1500);
+}
+async function cancelOrd(id) {
+  if (!confirm("Cancel this pending order?")) return;
+  const r = await api("/api/cancel", {id});
+  show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); setTimeout(refreshLive, 1500);
+}
+async function legs(id, avg) {
+  const sl = document.getElementById("sl_" + id).value, tg = document.getElementById("tg_" + id).value;
+  if (!sl && !tg) return show("Type a new stop or target first.", "warn");
+  if (!confirm(`Change ${id}: stop ${sl || "unchanged"}, target ${tg || "unchanged"}?`)) return;
+  const r = await api("/api/legs", {id, avg, sl, target: tg});
+  show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); setTimeout(refreshLive, 1500);
+}
+async function addTrade() {
+  const f = {};
+  ["stock","opt","strike","expiry","qty","limit","sl","target","stock_entry","stock_sl","stock_tp1","stock_tp2","note"]
+    .forEach(k => f[k] = document.getElementById("f_" + k).value);
+  const r = await api("/api/add", f);
+  if (r.ok) { show("Added to ready trades.", "ok");
+    document.querySelectorAll("#addBox input").forEach(i => i.value = ""); }
+  else show(r.error, "err");
+  refresh();
+}
+async function saveSettings() {
+  const r = await api("/api/settings", {app_id: s_app.value, secret: s_secret.value, redirect_uri: s_redirect.value, gh_token: s_gh.value});
+  s_secret.value = ""; s_gh.value = ""; show(r.ok ? "Settings saved." : r.error, r.ok ? "ok" : "err"); refresh();
+}
+async function updateCode() {
+  if (!confirm("Download the latest dashboard version and restart it?")) return;
+  const r = await api("/api/update");
+  if (!r.ok) return show(r.error, "err");
+  show(r.message, "ok"); setTimeout(() => location.reload(), 7000);
+}
+async function login() {
+  const r = await api("/api/login_url");
+  if (r.ok) window.open(r.url, "_blank"); else show(r.error, "err");
+}
+async function loginCode() {
+  const r = await api("/api/login_code", {text: s_code.value});
+  s_code.value = ""; show(r.ok ? "Logged in to Fyers." : r.error, r.ok ? "ok" : "err"); refresh();
+}
+async function toggleMode() {
+  const goLive = S.practice;
+  if (goLive && !confirm("Switch to LIVE? After this, Place sends REAL orders to Fyers.")) return;
+  await api("/api/mode", {practice: !goLive}); refresh();
+}
+
+refresh(); setInterval(refresh, 5000);
+setTimeout(refreshLive, 800); setInterval(refreshLive, 10000);
+</script>
+</body>
+</html>
