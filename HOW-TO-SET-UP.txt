@@ -17,7 +17,7 @@ ONE-TIME SETUP
    Copy the App ID and Secret key it shows you.
 2. On the VPS, download fyers-dashboard.zip, right-click it -> Extract All.
 3. Open the extracted folder and double-click install.bat. Wait for "Done".
-   It copies the dashboard to C:\VanarDashboard, makes a separate Python 3.12
+   It copies the dashboard to C:\VanarDashboard, makes a private Python folder
    for it (your main Python is not changed), installs the Fyers library,
    makes it start by itself when you sign in to the VPS, and adds a
    "Vanar Dashboard" icon on the desktop. Chrome opens the dashboard.
