@@ -1,0 +1,51 @@
+VANAR ORDER DASHBOARD - SETUP (do this once, on your Windows VPS)
+=================================================================
+
+What it does
+- I fill in each Vanar trade (option, quantity, buy price, stop-loss, target).
+- You press the green Place button. Nothing goes to Fyers until you press it.
+- One press sends one BUY order with its stop-loss and target attached.
+- At most 2 trades a day. The red "Exit all" button closes everything.
+- It starts in PRACTICE mode: the buttons work but nothing is sent.
+
+ONE-TIME SETUP
+1. Fyers API Dashboard -> "Algo Trading App":
+     Primary IP address : your VPS's IP (the address you type into Remote Desktop)
+     Redirect URL       : http://127.0.0.1:8765/callback
+                          (if Fyers refuses it, use https://fyers.in instead)
+   Leave Secondary IP and Webhook empty. Tick the terms box and press Activate.
+   Copy the App ID and Secret key it shows you.
+2. On the VPS, download fyers-dashboard.zip, right-click it -> Extract All.
+3. Open the extracted folder and double-click install.bat. Wait for "Done".
+   It copies the dashboard to C:\VanarDashboard, installs the Fyers library,
+   makes it start by itself when you sign in to the VPS, and adds a
+   "Vanar Dashboard" icon on the desktop. Chrome opens the dashboard.
+4. Press Ctrl+D in Chrome to bookmark the page (http://127.0.0.1:8765).
+5. On the dashboard, open "Settings and daily login". Type your App ID,
+   Secret key and the same Redirect URL as in step 1. Press Save settings.
+
+EVERY TRADING MORNING
+1. Open the bookmark (or the desktop icon).
+2. Settings and daily login -> Log in to Fyers. Sign in on the Fyers page.
+   - With the 127.0.0.1 redirect you come back to the dashboard by itself.
+   - With the https://fyers.in redirect, copy the whole address of the page
+     you land on, paste it in the box and press Finish login.
+3. The top bar should say "Fyers: logged in today".
+
+TRADING
+- Ready trades appear in the top table. Check them, press Place, read the
+  pop-up, press OK.
+- Positions and orders from Fyers show below. You can Exit one position,
+  cancel a pending order, or move the stop/target (type the new option price).
+  Fyers can't move the stop to or above your buy price; use Exit for that.
+- Press Exit all before 3:15 pm.
+- Switch PRACTICE -> LIVE in Settings only when you are ready for real orders.
+
+UPDATES
+- Settings -> Update dashboard gets my latest version. Your settings, login
+  and trades are kept. It needs the GitHub update key in Settings (see Claude's
+  message for how to make it), unless the code is made public.
+
+If the dashboard ever doesn't open, double-click start.bat in C:\VanarDashboard.
+Your App ID, secret and login are saved only in C:\VanarDashboard\data.
+Every action is written to data\actions.log.
