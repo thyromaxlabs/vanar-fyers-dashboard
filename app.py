@@ -1,0 +1,567 @@
+"""
+Vanar order dashboard for Fyers (runs on your own Windows VPS).
+
+- Claude (or you) adds "ready trades" with every detail filled in.
+- YOU press Place. Nothing is ever sent to Fyers without your click.
+- One click sends one limit BUY order with its stop-loss and target attached
+  (Fyers "TPSL" on an INTRADAY order).
+- At most 2 placed trades a day. "Exit all" closes everything.
+- Starts in PRACTICE mode: buttons work but no order is sent.
+
+Start it with start.bat, then open http://127.0.0.1:8765 in Chrome on the VPS.
+Only this computer can open it (it listens on 127.0.0.1 only).
+"""
+
+import csv
+import io
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import zipfile
+import time
+import traceback
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 8765
+HOST = "127.0.0.1"
+MAX_TRADES_PER_DAY = 2
+ORDER_TAG = "vanardash"
+IST = timezone(timedelta(hours=5, minutes=30))
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(HERE, "data")
+CONFIG_FILE = os.path.join(DATA, "config.json")      # your app ID + secret (stays on this PC)
+TOKEN_FILE = os.path.join(DATA, "token.json")        # today's login token
+TRADES_FILE = os.path.join(DATA, "ready_trades.json")
+STATE_FILE = os.path.join(DATA, "state.json")        # mode + daily counter
+LOG_FILE = os.path.join(DATA, "actions.log")
+MASTER_FILE = os.path.join(DATA, "NSE_FO.csv")
+MASTER_URL = "https://public.fyers.in/sym_details/NSE_FO.csv"
+GH_REPO = "thyromaxlabs/vanar-fyers-dashboard"     # where the Update button gets new code
+CODE_FILES = {"app.py", "index.html", "setup.bat", "start.bat", "install.bat", "install.ps1",
+              "HOW-TO-SET-UP.txt", "VERSION"}
+
+SESSION_KEY = secrets.token_hex(16)   # page must send this back; blocks other websites
+LOCK = threading.Lock()
+os.makedirs(DATA, exist_ok=True)
+
+
+# ---------------------------------------------------------------- small helpers
+def now():
+    return datetime.now(IST)
+
+
+def today():
+    return now().strftime("%Y-%m-%d")
+
+
+def load(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp, path)
+
+
+def log(msg):
+    with open(LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(f"{now():%Y-%m-%d %H:%M:%S} {msg}\n")
+
+
+def round_tick(x, tick=0.05):
+    return round(round(float(x) / tick) * tick, 2)
+
+
+def state():
+    s = load(STATE_FILE, {})
+    s.setdefault("practice", True)
+    if s.get("day") != today():
+        s["day"] = today()
+        s["placed_live"] = 0
+        s["placed_practice"] = 0
+    return s
+
+
+def market_window():
+    t = now().strftime("%H:%M")
+    wd = now().weekday() < 5
+    return {
+        "open": wd and "09:15" <= t <= "15:15",
+        "entry_window": wd and "10:00" <= t <= "13:00",
+        "time": now().strftime("%a %d %b, %I:%M %p"),
+    }
+
+
+# ---------------------------------------------------------------- symbol master
+_master = {"day": None, "rows": {}, "tried": 0}
+
+
+def master():
+    """ticker -> {lot, tick}. Downloads Fyers' public list once a day."""
+    if _master["day"] == today() or time.time() - _master["tried"] < 600:
+        return _master["rows"]
+    _master["tried"] = time.time()
+    try:
+        fresh = os.path.exists(MASTER_FILE) and \
+            datetime.fromtimestamp(os.path.getmtime(MASTER_FILE), IST).strftime("%Y-%m-%d") == today()
+        if not fresh:
+            with urllib.request.urlopen(MASTER_URL, timeout=30) as r:
+                data = r.read()
+            with open(MASTER_FILE, "wb") as f:
+                f.write(data)
+        rows = {}
+        with open(MASTER_FILE, "r", encoding="utf-8", errors="ignore") as f:
+            for row in csv.reader(f):
+                tick_col = next((i for i, v in enumerate(row) if v.startswith("NSE:")), None)
+                if tick_col is None:
+                    continue
+                try:
+                    rows[row[tick_col]] = {"lot": int(float(row[3])), "tick": float(row[4]) or 0.05}
+                except Exception:
+                    rows[row[tick_col]] = {"lot": None, "tick": 0.05}
+        _master.update(day=today(), rows=rows)
+    except Exception as e:
+        log(f"symbol list download failed: {e}")
+    return _master["rows"]
+
+
+def option_symbol(t):
+    strike = float(t["strike"])
+    strike_txt = str(int(strike)) if strike.is_integer() else str(strike)
+    return f"NSE:{t['stock'].upper()}{t['expiry'].upper()}{strike_txt}{t['opt'].upper()}"
+
+
+# ---------------------------------------------------------------- Fyers
+def cfg():
+    return load(CONFIG_FILE, {})
+
+
+def token():
+    tk = load(TOKEN_FILE, {})
+    return tk.get("access_token") if tk.get("day") == today() else None
+
+
+def fyers():
+    from fyers_apiv3 import fyersModel
+    c = cfg()
+    tk = token()
+    if not (c.get("app_id") and tk):
+        raise RuntimeError("Not logged in to Fyers today. Press 'Log in to Fyers' first.")
+    return fyersModel.FyersModel(client_id=c["app_id"], token=tk, is_async=False, log_path=DATA)
+
+
+def session_model():
+    from fyers_apiv3 import fyersModel
+    c = cfg()
+    if not (c.get("app_id") and c.get("secret") and c.get("redirect_uri")):
+        raise RuntimeError("Save your Fyers App ID, Secret and Redirect URL first (Settings).")
+    return fyersModel.SessionModel(client_id=c["app_id"], secret_key=c["secret"],
+                                   redirect_uri=c["redirect_uri"], response_type="code",
+                                   state="vanardash", grant_type="authorization_code")
+
+
+def finish_login(code_or_url):
+    text = (code_or_url or "").strip()
+    if "auth_code=" in text:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(text).query)
+        text = (q.get("auth_code") or [""])[0]
+    if not text:
+        raise RuntimeError("No login code found in what you pasted.")
+    sm = session_model()
+    sm.set_token(text)
+    r = sm.generate_token()
+    if not r.get("access_token"):
+        raise RuntimeError(f"Fyers did not accept the login: {r.get('message') or r}")
+    save(TOKEN_FILE, {"day": today(), "access_token": r["access_token"]})
+    log("logged in to Fyers")
+
+
+def quotes(symbols):
+    out = {}
+    if not symbols or not token():
+        return out
+    try:
+        r = fyers().quotes({"symbols": ",".join(sorted(set(symbols))[:50])})
+        for d in r.get("d", []) or []:
+            v = d.get("v") or {}
+            if isinstance(v, dict) and "lp" in v:
+                out[d.get("n")] = v.get("lp")
+    except Exception as e:
+        log(f"quotes failed: {e}")
+    return out
+
+
+# ---------------------------------------------------------------- trades
+def trades():
+    return load(TRADES_FILE, [])
+
+
+def check_trade(t):
+    """Returns (order dict, problems list)."""
+    problems = []
+    for k in ("stock", "opt", "strike", "expiry", "qty", "limit", "sl", "target"):
+        if str(t.get(k, "")).strip() == "":
+            problems.append(f"missing {k}")
+    if problems:
+        return None, problems
+    sym = option_symbol(t)
+    info = master().get(sym)
+    tick = (info or {}).get("tick") or 0.05
+    if master() and not info:
+        problems.append(f"{sym} not found in Fyers symbol list (check strike/expiry)")
+    qty = int(float(t["qty"]))
+    if info and info.get("lot") and qty % info["lot"]:
+        problems.append(f"quantity {qty} is not a multiple of lot size {info['lot']}")
+    lp, sl, tg = round_tick(t["limit"], tick), round_tick(t["sl"], tick), round_tick(t["target"], tick)
+    if not (0 < sl < lp < tg):
+        problems.append("prices must be: stop < buy price < target")
+    order = {
+        "symbol": sym, "qty": qty, "type": 1, "side": 1, "productType": "INTRADAY",
+        "limitPrice": lp, "stopPrice": 0, "validity": "DAY", "disclosedQty": 0,
+        "offlineOrder": False, "isSliceOrder": False, "orderTag": ORDER_TAG,
+        "stopLoss": round_tick(lp - sl, tick), "takeProfit": round_tick(tg - lp, tick),
+    }
+    return order, problems
+
+
+def add_trade(t):
+    clean = {k: str(t.get(k, "")).strip() for k in
+             ("stock", "opt", "strike", "expiry", "qty", "limit", "sl", "target",
+              "stock_entry", "stock_sl", "stock_tp1", "stock_tp2", "note")}
+    clean["opt"] = clean["opt"].upper()
+    if clean["opt"] not in ("CE", "PE"):
+        raise RuntimeError("Type must be CE or PE")
+    clean["id"] = secrets.token_hex(4)
+    clean["added"] = now().strftime("%Y-%m-%d %H:%M")
+    clean["status"] = "ready"
+    with LOCK:
+        ts = trades()
+        ts.append(clean)
+        save(TRADES_FILE, ts)
+    log(f"ready trade added {option_symbol(clean)} qty {clean['qty']} buy {clean['limit']}")
+    return clean
+
+
+def set_status(tid, status, extra=None):
+    with LOCK:
+        ts = trades()
+        for t in ts:
+            if t["id"] == tid:
+                t["status"] = status
+                if extra:
+                    t.update(extra)
+        save(TRADES_FILE, ts)
+
+
+def place(tid):
+    """Called ONLY when you press Place."""
+    with LOCK:
+        s = state()
+        ts = trades()
+        t = next((x for x in ts if x["id"] == tid), None)
+        if not t:
+            raise RuntimeError("Trade not found.")
+        if t["status"] != "ready":
+            raise RuntimeError(f"This trade is already '{t['status']}'.")
+        practice = s["practice"]
+        key = "placed_practice" if practice else "placed_live"
+        if s[key] >= MAX_TRADES_PER_DAY:
+            raise RuntimeError(f"Daily limit reached ({MAX_TRADES_PER_DAY} trades today).")
+        if not practice and not market_window()["open"]:
+            raise RuntimeError("Market is closed (orders allowed 9:15 am to 3:15 pm, weekdays).")
+        order, problems = check_trade(t)
+        if problems:
+            raise RuntimeError("Fix first: " + "; ".join(problems))
+        t["status"] = "placing"
+        save(TRADES_FILE, ts)
+
+    if practice:
+        with LOCK:
+            s = state(); s["placed_practice"] += 1; save(STATE_FILE, s)
+        set_status(tid, "practised", {"sent": order, "when": now().strftime("%H:%M")})
+        log(f"PRACTICE place (nothing sent): {json.dumps(order)}")
+        return {"ok": True, "practice": True, "order": order,
+                "message": "Practice mode: nothing was sent to Fyers. This is the order a real click would send."}
+
+    try:
+        r = fyers().place_order(order)
+    except Exception as e:
+        set_status(tid, "ready")
+        raise RuntimeError(f"Could not reach Fyers: {e}")
+    log(f"LIVE place {json.dumps(order)} -> {json.dumps(r)}")
+    if r.get("s") == "ok" or r.get("code") in (1101, 201):
+        with LOCK:
+            s = state(); s["placed_live"] += 1; save(STATE_FILE, s)
+        set_status(tid, "placed", {"sent": order, "order_id": r.get("id"),
+                                   "when": now().strftime("%H:%M")})
+        msg = r.get("message", "Order sent.")
+        if r.get("code") == 201:
+            msg = "Fyers took the order but did not confirm it. Check the orders list below before doing anything else."
+        return {"ok": True, "practice": False, "order": order, "message": msg}
+    set_status(tid, "ready")
+    raise RuntimeError(f"Fyers refused the order: {r.get('message') or r}")
+
+
+# ---------------------------------------------------------------- positions / exits
+def live_book():
+    f = fyers()
+    pos = f.positions() or {}
+    ords = f.orderbook() or {}
+    return pos.get("netPositions") or [], ords.get("orderBook") or []
+
+
+def pending_orders_for(orders, symbols=None, tag_too=True):
+    out = []
+    for o in orders:
+        if o.get("status") != 6:          # 6 = pending
+            continue
+        if (symbols and o.get("symbol") in symbols) or (tag_too and o.get("orderTag", "").lower().endswith(ORDER_TAG)):
+            out.append(o)
+    return out
+
+
+def exit_position(pid):
+    f = fyers()
+    r = f.exit_positions({"id": pid})
+    log(f"LIVE exit {pid} -> {json.dumps(r)}")
+    time.sleep(1)
+    sym = pid.rsplit("-", 1)[0]
+    _, orders = live_book()
+    for o in pending_orders_for(orders, {sym}, tag_too=False):
+        log(f"cancel leftover {o.get('id')} -> {json.dumps(f.cancel_order({'id': o.get('id')}))}")
+    return r
+
+
+def exit_all():
+    if state()["practice"]:
+        log("PRACTICE exit all (nothing sent)")
+        return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
+    f = fyers()
+    positions, _ = live_book()
+    results, symbols = [], set()
+    for p in positions:
+        if int(p.get("netQty") or 0) != 0:
+            symbols.add(p.get("symbol"))
+            r = f.exit_positions({"id": p.get("id")})
+            results.append(f"{p.get('symbol')}: {r.get('message', r)}")
+            log(f"LIVE exit {p.get('id')} -> {json.dumps(r)}")
+    time.sleep(1)
+    _, orders = live_book()
+    for o in pending_orders_for(orders, symbols, tag_too=True):
+        r = f.cancel_order({"id": o.get("id")})
+        results.append(f"cancel {o.get('symbol')}: {r.get('message', r)}")
+        log(f"cancel {o.get('id')} -> {json.dumps(r)}")
+    return {"ok": True, "message": "; ".join(results) or "Nothing was open."}
+
+
+def change_legs(pid, avg, new_sl, new_tg):
+    """Move stop/target on an open long position. Values are option prices you type."""
+    data = {"positionId": pid, "legType": 1}
+    avg = float(avg)
+    if new_sl not in (None, ""):
+        off = round_tick(avg - float(new_sl))
+        if off <= 0:
+            raise RuntimeError("Fyers measures the stop as points below your buy price, so it can't go to or above "
+                               f"your buy price ({avg}). Use Exit to lock in profit instead.")
+        data["stopLoss"] = off
+    if new_tg not in (None, ""):
+        off = round_tick(float(new_tg) - avg)
+        if off <= 0:
+            raise RuntimeError("Target must be above your buy price.")
+        data["takeProfit"] = off
+    r = fyers().attach_position_legs(data)
+    log(f"LIVE legs {json.dumps(data)} -> {json.dumps(r)}")
+    if r.get("s") != "ok":
+        raise RuntimeError(f"Fyers refused: {r.get('message') or r}")
+    return {"ok": True, "message": r.get("message", "Updated.")}
+
+
+# ---------------------------------------------------------------- update from GitHub
+def version():
+    try:
+        return open(os.path.join(HERE, "VERSION"), encoding="utf-8").read().strip()
+    except Exception:
+        return "?"
+
+
+def update_code():
+    """Downloads the latest code from GitHub and replaces only the code files (never data/)."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{GH_REPO}/zipball/main",
+                                 headers={"User-Agent": "vanar-dashboard", "Accept": "application/vnd.github+json"})
+    tok = cfg().get("gh_token")
+    if tok:
+        req.add_header("Authorization", f"Bearer {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            blob = r.read()
+    except Exception as e:
+        hint = "" if tok else " Add your GitHub update key in Settings first."
+        raise RuntimeError(f"Could not download the update ({e}).{hint}")
+    z = zipfile.ZipFile(io.BytesIO(blob))
+    found = {}
+    for name in z.namelist():
+        parts = name.split("/", 1)          # GitHub puts everything in one top folder
+        if len(parts) == 2 and parts[1] in CODE_FILES:
+            found[parts[1]] = z.read(name)
+    if "app.py" not in found or "index.html" not in found:
+        raise RuntimeError("The download did not contain the dashboard files. Nothing was changed.")
+    for fname, data in found.items():
+        with open(os.path.join(HERE, fname + ".new"), "wb") as f:
+            f.write(data)
+    for fname in found:
+        os.replace(os.path.join(HERE, fname + ".new"), os.path.join(HERE, fname))
+    new_v = found.get("VERSION", b"?").decode().strip()
+    log(f"updated code to version {new_v}")
+    threading.Thread(target=restart, daemon=True).start()
+    return {"ok": True, "message": f"Updated to version {new_v}. The dashboard restarts now; the page reloads in a few seconds."}
+
+
+def restart():
+    time.sleep(1)
+    flags = 0x00000008 if os.name == "nt" else 0   # DETACHED_PROCESS on Windows
+    subprocess.Popen([sys.executable, os.path.join(HERE, "app.py"), "--wait"], cwd=HERE, creationflags=flags)
+    os._exit(0)
+
+
+# ---------------------------------------------------------------- web server
+PAGE = os.path.join(HERE, "index.html")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _host_ok(self):
+        return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, {"error": "forbidden"})
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/":
+            html = open(PAGE, "r", encoding="utf-8").read().replace("__SESSION_KEY__", SESSION_KEY)
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if u.path == "/callback":
+            try:
+                finish_login(self.path)
+                return self._send(200, b"<p>Logged in. <a href='/'>Back to dashboard</a></p>"
+                                       b"<script>location='/'</script>", "text/html")
+            except Exception as e:
+                return self._send(200, f"<p>Login failed: {e}</p><a href='/'>Back</a>".encode(), "text/html")
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._host_ok() or self.headers.get("X-Dash-Key") != SESSION_KEY:
+            return self._send(403, {"error": "forbidden"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            return self._send(200, self.route(self.path, body))
+        except RuntimeError as e:
+            log(f"refused {self.path}: {e}")
+            return self._send(200, {"ok": False, "error": str(e)})
+        except Exception as e:
+            log(f"error {self.path}: {e}\n{traceback.format_exc()}")
+            return self._send(200, {"ok": False, "error": str(e)})
+
+    def route(self, path, b):
+        if path == "/api/state":
+            s, c = state(), cfg()
+            ts = [t for t in trades() if t.get("added", "")[:10] == today() or t["status"] == "ready"]
+            for t in ts:
+                order, problems = check_trade(t)
+                t["symbol"] = order["symbol"] if order else ""
+                t["problems"] = problems
+            return {"ok": True, "practice": s["practice"], "placed": s["placed_practice" if s["practice"] else "placed_live"],
+                    "cap": MAX_TRADES_PER_DAY, "logged_in": bool(token()), "app_id": c.get("app_id", ""),
+                    "redirect_uri": c.get("redirect_uri", f"http://127.0.0.1:{PORT}/callback"),
+                    "has_secret": bool(c.get("secret")), "master": len(master()),
+                    "market": market_window(), "trades": ts, "version": version(),
+                    "has_gh_token": bool(c.get("gh_token"))}
+        if path == "/api/live":
+            if not token():
+                return {"ok": True, "positions": [], "orders": [], "quotes": {}}
+            positions, orders = live_book()
+            syms = []
+            for t in trades():
+                if t.get("added", "")[:10] == today() or t["status"] == "ready":
+                    syms += [f"NSE:{t['stock'].upper()}-EQ", option_symbol(t)]
+            return {"ok": True, "positions": positions, "orders": orders[-30:], "quotes": quotes(syms)}
+        if path == "/api/settings":
+            c = cfg()
+            for k in ("app_id", "secret", "redirect_uri", "gh_token"):
+                if str(b.get(k, "")).strip():
+                    c[k] = str(b[k]).strip()
+            save(CONFIG_FILE, c)
+            return {"ok": True}
+        if path == "/api/login_url":
+            return {"ok": True, "url": session_model().generate_authcode()}
+        if path == "/api/login_code":
+            finish_login(b.get("text"))
+            return {"ok": True}
+        if path == "/api/mode":
+            with LOCK:
+                s = state(); s["practice"] = bool(b.get("practice")); save(STATE_FILE, s)
+            log(f"mode -> {'PRACTICE' if s['practice'] else 'LIVE'}")
+            return {"ok": True}
+        if path == "/api/add":
+            return {"ok": True, "trade": add_trade(b)}
+        if path == "/api/skip":
+            set_status(b.get("id"), "skipped")
+            return {"ok": True}
+        if path == "/api/update":
+            return update_code()
+        if path == "/api/place":
+            return place(b.get("id"))
+        if path == "/api/exit_all":
+            return exit_all()
+        if path == "/api/exit":
+            if state()["practice"]:
+                return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
+            r = exit_position(b.get("id"))
+            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": r.get("message")}
+        if path == "/api/cancel":
+            if state()["practice"]:
+                return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
+            r = fyers().cancel_order({"id": b.get("id")})
+            log(f"LIVE cancel {b.get('id')} -> {json.dumps(r)}")
+            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": r.get("message")}
+        if path == "/api/legs":
+            if state()["practice"]:
+                return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
+            return change_legs(b.get("id"), b.get("avg"), b.get("sl"), b.get("target"))
+        raise RuntimeError("unknown action")
+
+
+if __name__ == "__main__":
+    if "--wait" in sys.argv:
+        time.sleep(3)          # let the old copy finish closing after an update
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError:
+        print(f"The dashboard is already running. Open http://127.0.0.1:{PORT} in Chrome.")
+        sys.exit(0)
+    print(f"Dashboard version {version()} running. Open http://127.0.0.1:{PORT} in Chrome on this computer.")
+    print("Keep this window open while you trade. Close it to stop the dashboard.")
+    server.serve_forever()
