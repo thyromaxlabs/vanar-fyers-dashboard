@@ -254,6 +254,18 @@ def add_trade(t):
     return clean
 
 
+def expire_old():
+    """Ready trades from an earlier day are stale signals: mark them expired so they can't be placed."""
+    with LOCK:
+        ts = trades()
+        stale = [t for t in ts if t["status"] == "ready" and t.get("added", "")[:10] != today()]
+        for t in stale:
+            t["status"] = "expired"
+        if stale:
+            save(TRADES_FILE, ts)
+            log(f"expired {len(stale)} ready trade(s) from earlier days")
+
+
 def set_status(tid, status, extra=None):
     with LOCK:
         ts = trades()
@@ -275,7 +287,11 @@ def place(tid):
             raise RuntimeError("Trade not found.")
         if t["status"] != "ready":
             raise RuntimeError(f"This trade is already '{t['status']}'.")
+        if t.get("added", "")[:10] != today():
+            raise RuntimeError("This trade is from an earlier day, so it can't be placed.")
         practice = s["practice"]
+        if not practice and t.get("note", "").strip().upper().startswith("SAMPLE"):
+            raise RuntimeError("This is a SAMPLE trade. It can't be placed in live mode.")
         key = "placed_practice" if practice else "placed_live"
         if s[key] >= MAX_TRADES_PER_DAY:
             raise RuntimeError(f"Daily limit reached ({MAX_TRADES_PER_DAY} trades today).")
@@ -542,7 +558,8 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, path, b):
         if path == "/api/state":
             s, c = state(), cfg()
-            ts = [t for t in trades() if t.get("added", "")[:10] == today() or t["status"] == "ready"]
+            expire_old()
+            ts = [t for t in trades() if t.get("added", "")[:10] == today()]
             day_pnl = 0.0
             for t in ts:
                 order, problems = check_trade(t)
@@ -563,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
             positions, orders = live_book()
             syms = []
             for t in trades():
-                if t.get("added", "")[:10] == today() or t["status"] == "ready":
+                if t.get("added", "")[:10] == today():
                     syms += [f"NSE:{t['stock'].upper()}-EQ", option_symbol(t)]
             return {"ok": True, "positions": positions, "orders": orders[-30:], "quotes": quotes(syms)}
         if path == "/api/settings":
