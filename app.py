@@ -290,7 +290,11 @@ def place(tid):
     if practice:
         with LOCK:
             s = state(); s["placed_practice"] += 1; save(STATE_FILE, s)
-        set_status(tid, "practised", {"sent": order, "when": now().strftime("%H:%M")})
+        paper = {"symbol": order["symbol"], "qty": order["qty"], "entry": order["limitPrice"],
+                 "sl": round_tick(order["limitPrice"] - order["stopLoss"]),
+                 "target": round_tick(order["limitPrice"] + order["takeProfit"]),
+                 "ltp": None, "open": True, "opened": now().strftime("%H:%M")}
+        set_status(tid, "practised", {"sent": order, "when": now().strftime("%H:%M"), "paper": paper})
         log(f"PRACTICE place (nothing sent): {json.dumps(order)}")
         return {"ok": True, "practice": True, "order": order,
                 "message": "Practice mode: nothing was sent to Fyers. This is the order a real click would send."}
@@ -386,6 +390,56 @@ def change_legs(pid, avg, new_sl, new_tg):
     if r.get("s") != "ok":
         raise RuntimeError(f"Fyers refused: {r.get('message') or r}")
     return {"ok": True, "message": r.get("message", "Updated.")}
+
+
+# ---------------------------------------------------------------- paper positions (practice only)
+def paper_update(exit_id=None):
+    """Checks practice trades against live Fyers prices. Sends nothing to Fyers except price requests."""
+    ts = trades()
+    open_syms = [t["paper"]["symbol"] for t in ts if (t.get("paper") or {}).get("open")]
+    if not open_syms:
+        return
+    q = quotes(open_syms) if token() else {}
+    late = now().strftime("%H:%M") >= "15:15"
+    with LOCK:
+        ts = trades()
+        for t in ts:
+            p = t.get("paper") or {}
+            if not p.get("open"):
+                continue
+            ltp = q.get(p["symbol"])
+            if ltp is not None:
+                p["ltp"] = ltp
+            last = p["ltp"] if p.get("ltp") is not None else p["entry"]
+            reason = px = None
+            if t["id"] == exit_id:
+                reason, px = "Exited by you", last
+            elif ltp is not None and ltp <= p["sl"]:
+                reason, px = "Stop hit", p["sl"]
+            elif ltp is not None and ltp >= p["target"]:
+                reason, px = "Target hit", p["target"]
+            elif late or t.get("added", "")[:10] != today():
+                reason, px = "Closed at 3:15", last
+            if reason:
+                p.update(open=False, exit=px, reason=reason, closed=now().strftime("%H:%M"))
+                log(f"PAPER {reason}: {p['symbol']} at {px} (entry {p['entry']}, qty {p['qty']})")
+        save(TRADES_FILE, ts)
+
+
+def paper_loop():
+    while True:
+        time.sleep(15)
+        try:
+            paper_update()
+        except Exception as e:
+            log(f"paper check failed: {e}")
+
+
+def paper_pnl(p):
+    price = p.get("exit") if not p.get("open") else p.get("ltp")
+    if price is None:
+        price = p["entry"]
+    return round((float(price) - float(p["entry"])) * int(p["qty"]), 2)
 
 
 # ---------------------------------------------------------------- update from GitHub
@@ -489,16 +543,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             s, c = state(), cfg()
             ts = [t for t in trades() if t.get("added", "")[:10] == today() or t["status"] == "ready"]
+            day_pnl = 0.0
             for t in ts:
                 order, problems = check_trade(t)
                 t["symbol"] = order["symbol"] if order else ""
                 t["problems"] = problems
+                if t.get("paper"):
+                    t["paper"]["pnl"] = paper_pnl(t["paper"])
+                    day_pnl += t["paper"]["pnl"]
             return {"ok": True, "practice": s["practice"], "placed": s["placed_practice" if s["practice"] else "placed_live"],
                     "cap": MAX_TRADES_PER_DAY, "logged_in": bool(token()), "app_id": c.get("app_id", ""),
                     "redirect_uri": c.get("redirect_uri", f"http://127.0.0.1:{PORT}/callback"),
                     "has_secret": bool(c.get("secret")), "master": len(master()),
-                    "market": market_window(), "trades": ts, "version": version(),
-                    "has_gh_token": bool(c.get("gh_token"))}
+                    "market": market_window(), "trades": ts, "version": version(), "today": today(),
+                    "has_gh_token": bool(c.get("gh_token")), "paper_day_pnl": round(day_pnl, 2)}
         if path == "/api/live":
             if not token():
                 return {"ok": True, "positions": [], "orders": [], "quotes": {}}
@@ -530,6 +588,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/skip":
             set_status(b.get("id"), "skipped")
             return {"ok": True}
+        if path == "/api/paper_exit":
+            paper_update(exit_id=b.get("id"))
+            return {"ok": True, "message": "Paper position closed. Nothing was sent to Fyers."}
         if path == "/api/update":
             return update_code()
         if path == "/api/place":
@@ -562,6 +623,7 @@ if __name__ == "__main__":
     except OSError:
         print(f"The dashboard is already running. Open http://127.0.0.1:{PORT} in Chrome.")
         sys.exit(0)
+    threading.Thread(target=paper_loop, daemon=True).start()
     print(f"Dashboard version {version()} running. Open http://127.0.0.1:{PORT} in Chrome on this computer.")
     print("Keep this window open while you trade. Close it to stop the dashboard.")
     server.serve_forever()

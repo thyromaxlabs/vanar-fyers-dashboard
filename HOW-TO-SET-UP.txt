@@ -44,8 +44,7 @@ TRADING
 
 UPDATES
 - Settings -> Update dashboard gets my latest version. Your settings, login
-  and trades are kept. It needs the GitHub update key in Settings (see Claude's
-  message for how to make it), unless the code is made public.
+  and trades are kept. No key is needed (the code is public on GitHub).
 
 If the dashboard ever doesn't open, double-click start.bat in C:\VanarDashboard.
 Your App ID, secret and login are saved only in C:\VanarDashboard\data.

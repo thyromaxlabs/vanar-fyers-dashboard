@@ -61,6 +61,16 @@
     </table>
   </section>
 
+  <section id="paperBox" style="display:none">
+    <h2>Paper positions <span class="mut">(practice trades with live Fyers prices; nothing is sent)</span>
+      <span id="paperTotal" style="float:right"></span></h2>
+    <table>
+      <thead><tr><th>Option</th><th>Qty</th><th>Entry</th><th>Now</th><th>Stop / Target</th><th>Profit / loss</th><th>Status</th><th></th></tr></thead>
+      <tbody id="paperRows"></tbody>
+    </table>
+    <p class="mut">Stop and target are checked every 15 seconds while the dashboard runs and you are logged in to Fyers. Open ones close at 3:15 pm.</p>
+  </section>
+
   <section>
     <h2>Open positions <span class="mut">(from Fyers)</span></h2>
     <table>
@@ -198,6 +208,21 @@ function render() {
   });
   document.getElementById("tradeRows").innerHTML = rows.join("") ||
     '<tr><td colspan="8" class="mut">No ready trades yet.</td></tr>';
+
+  const papers = S.trades.filter(t => t.paper && (t.added || "").slice(0, 10) === S.today);
+  document.getElementById("paperBox").style.display = papers.length ? "block" : "none";
+  const tot = +S.paper_day_pnl || 0;
+  document.getElementById("paperTotal").innerHTML = `Today: <span class="${tot >= 0 ? "good" : "err"}">₹${tot.toFixed(2)}</span>`;
+  document.getElementById("paperRows").innerHTML = papers.slice().reverse().map(t => {
+    const p = t.paper, pl = +p.pnl || 0;
+    return `<tr><td><b>${esc(t.stock)} ${esc(t.strike)} ${esc(t.opt)}</b><div class="mut">${esc(p.symbol)}</div></td>
+      <td>${esc(p.qty)}</td><td>₹${esc(p.entry)}<div class="mut">${esc(p.opened)}</div></td>
+      <td>${p.open ? n(p.ltp) : `₹${esc(p.exit)}<div class="mut">${esc(p.closed)}</div>`}</td>
+      <td>SL ₹${esc(p.sl)}<br>Target ₹${esc(p.target)}</td>
+      <td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}</td>
+      <td>${p.open ? "Open" : esc(p.reason)}</td>
+      <td>${p.open ? `<button class="plain" onclick="paperExit('${t.id}')">Exit (paper)</button>` : ""}</td></tr>`;
+  }).join("");
 }
 
 function renderLive() {
@@ -243,6 +268,11 @@ async function placeTrade(id) {
   const r = await api("/api/place", {id});
   if (r.ok) show(r.message, r.practice ? "warn" : "ok"); else show(r.error, "err");
   refresh(); setTimeout(refreshLive, 1500);
+}
+async function paperExit(id) {
+  if (!confirm("Close this paper position at the latest price? Nothing is sent to Fyers.")) return;
+  const r = await api("/api/paper_exit", {id});
+  show(r.ok ? r.message : r.error, r.ok ? "warn" : "err"); refresh();
 }
 async function skip(id) { await api("/api/skip", {id}); refresh(); }
 async function exitAll() {
