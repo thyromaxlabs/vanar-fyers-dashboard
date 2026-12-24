@@ -13,7 +13,10 @@ Only this computer can open it (it listens on 127.0.0.1 only).
 """
 
 import csv
+import hashlib
 import io
+import ipaddress
+import socket
 import json
 import os
 import secrets
@@ -47,6 +50,9 @@ CODE_FILES = {"app.py", "index.html", "setup.bat", "start.bat", "install.bat", "
               "HOW-TO-SET-UP.txt", "VERSION"}
 
 SESSION_KEY = secrets.token_hex(16)   # page must send this back; blocks other websites
+TS = {"ip": None, "server": None}     # Tailscale (private link for your phone)
+PHONE_SESSIONS = set()                # phone browsers that typed the right password
+FAILS = {"n": 0, "until": 0}
 LOCK = threading.Lock()
 os.makedirs(DATA, exist_ok=True)
 
@@ -505,6 +511,88 @@ def restart():
     os._exit(0)
 
 
+# ---------------------------------------------------------------- phone access (Tailscale private link)
+def tailscale_ip():
+    """Finds this computer's Tailscale address (100.x.x.x). Never a public internet address."""
+    cands = []
+    for exe in ("tailscale", r"C:\Program Files\Tailscale\tailscale.exe"):
+        try:
+            out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=10,
+                                 creationflags=0x08000000 if os.name == "nt" else 0).stdout
+            cands += out.split()
+        except Exception:
+            pass
+    try:
+        cands += [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except Exception:
+        pass
+    for c in cands:
+        try:
+            if ipaddress.ip_address(c) in ipaddress.ip_network("100.64.0.0/10"):
+                return c
+        except ValueError:
+            pass
+    return None
+
+
+def tailscale_loop():
+    """Opens the dashboard on the Tailscale address too, once Tailscale is running."""
+    while True:
+        try:
+            if TS["server"] is None:
+                ip = tailscale_ip()
+                if ip:
+                    srv = ThreadingHTTPServer((ip, PORT), Handler)
+                    TS.update(ip=ip, server=srv)
+                    threading.Thread(target=srv.serve_forever, daemon=True).start()
+                    log(f"phone link open on http://{ip}:{PORT}")
+        except Exception as e:
+            log(f"phone link not opened yet: {e}")
+        time.sleep(60)
+
+
+def hash_pw(pw, salt):
+    return hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200000).hex()
+
+
+def set_password(pw):
+    if len(pw or "") < 6:
+        raise RuntimeError("Use at least 6 characters for the phone password.")
+    salt = secrets.token_hex(16)
+    c = cfg()
+    c["pw_salt"], c["pw_hash"] = salt, hash_pw(pw, salt)
+    save(CONFIG_FILE, c)
+    PHONE_SESSIONS.clear()
+    log("phone password set")
+
+
+def check_password(pw):
+    if time.time() < FAILS["until"]:
+        raise RuntimeError("Too many wrong tries. Wait 10 minutes.")
+    c = cfg()
+    if not c.get("pw_hash"):
+        raise RuntimeError("No phone password yet. Set it on the VPS first (Settings).")
+    if secrets.compare_digest(hash_pw(pw or "", c["pw_salt"]), c["pw_hash"]):
+        FAILS["n"] = 0
+        tok = secrets.token_hex(24)
+        PHONE_SESSIONS.add(tok)
+        return tok
+    time.sleep(1)
+    FAILS["n"] += 1
+    if FAILS["n"] >= 10:
+        FAILS.update(n=0, until=time.time() + 600)
+    raise RuntimeError("Wrong password.")
+
+
+LOGIN_PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanar Order Dashboard</title></head>
+<body style="font-family:Segoe UI,Arial;background:#0f1720;color:#e8eef4;padding:30px">
+<h2>Vanar Order Dashboard</h2><p>%s</p>
+<form method="post" action="/login"><input name="pw" type="password" placeholder="Phone password"
+ style="padding:10px;font-size:16px;width:100%%;max-width:300px"><br><br>
+<button style="padding:10px 20px;font-size:16px">Open dashboard</button></form></body></html>"""
+
+
 # ---------------------------------------------------------------- web server
 PAGE = os.path.join(HERE, "index.html")
 
@@ -514,7 +602,25 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _host_ok(self):
-        return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+        ok = [f"127.0.0.1:{PORT}", f"localhost:{PORT}"]
+        if TS["ip"]:
+            ok.append(f"{TS['ip']}:{PORT}")
+        return self.headers.get("Host", "") in ok
+
+    def _local(self):
+        return self.server.server_address[0] == HOST   # came in on 127.0.0.1, not the phone link
+
+    def _phone_ok(self):
+        if self._local():
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "vdash" and v in PHONE_SESSIONS:
+                return True
+        return False
+
+    def _login_page(self, msg="Type your phone password."):
+        return self._send(200, (LOGIN_PAGE % msg).encode(), "text/html; charset=utf-8")
 
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -529,6 +635,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"error": "forbidden"})
         u = urllib.parse.urlparse(self.path)
+        if not self._phone_ok():
+            if not cfg().get("pw_hash"):
+                return self._login_page("Set a phone password on the VPS first (Settings and daily login).")
+            return self._login_page()
         if u.path == "/":
             html = open(PAGE, "r", encoding="utf-8").read().replace("__SESSION_KEY__", SESSION_KEY)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
@@ -542,7 +652,21 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._host_ok() or self.headers.get("X-Dash-Key") != SESSION_KEY:
+        if not self._host_ok():
+            return self._send(403, {"error": "forbidden"})
+        if self.path == "/login" and not self._local():
+            n = int(self.headers.get("Content-Length") or 0)
+            pw = urllib.parse.parse_qs(self.rfile.read(n).decode()).get("pw", [""])[0]
+            try:
+                tok = check_password(pw)
+            except RuntimeError as e:
+                return self._login_page(str(e))
+            self.send_response(303)
+            self.send_header("Set-Cookie", f"vdash={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400")
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+        if not self._phone_ok() or self.headers.get("X-Dash-Key") != SESSION_KEY:
             return self._send(403, {"error": "forbidden"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -573,7 +697,8 @@ class Handler(BaseHTTPRequestHandler):
                     "redirect_uri": c.get("redirect_uri", f"http://127.0.0.1:{PORT}/callback"),
                     "has_secret": bool(c.get("secret")), "master": len(master()),
                     "market": market_window(), "trades": ts, "version": version(), "today": today(),
-                    "has_gh_token": bool(c.get("gh_token")), "paper_day_pnl": round(day_pnl, 2)}
+                    "has_gh_token": bool(c.get("gh_token")), "has_pw": bool(c.get("pw_hash")),
+                    "phone_url": f"http://{TS['ip']}:{PORT}" if TS["ip"] else "", "paper_day_pnl": round(day_pnl, 2)}
         if path == "/api/live":
             if not token():
                 return {"ok": True, "positions": [], "orders": [], "quotes": {}}
@@ -605,6 +730,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/skip":
             set_status(b.get("id"), "skipped")
             return {"ok": True}
+        if path == "/api/set_password":
+            if not self._local():
+                raise RuntimeError("Set the phone password on the VPS itself.")
+            set_password(b.get("pw"))
+            return {"ok": True, "message": "Phone password saved."}
         if path == "/api/paper_exit":
             paper_update(exit_id=b.get("id"))
             return {"ok": True, "message": "Paper position closed. Nothing was sent to Fyers."}
@@ -641,6 +771,7 @@ if __name__ == "__main__":
         print(f"The dashboard is already running. Open http://127.0.0.1:{PORT} in Chrome.")
         sys.exit(0)
     threading.Thread(target=paper_loop, daemon=True).start()
+    threading.Thread(target=tailscale_loop, daemon=True).start()
     print(f"Dashboard version {version()} running. Open http://127.0.0.1:{PORT} in Chrome on this computer.")
     print("Keep this window open while you trade. Close it to stop the dashboard.")
     server.serve_forever()

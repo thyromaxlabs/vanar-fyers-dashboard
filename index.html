@@ -129,6 +129,11 @@
       <div style="display:flex; gap:8px"><input id="s_code" placeholder="paste the address with auth_code=…">
         <button class="plain" onclick="loginCode()">Finish login</button></div>
       <hr style="border-color:#2a3a4a">
+      <p><b>Phone access</b> <span class="mut" id="phoneInfo"></span></p>
+      <div style="display:flex; gap:8px; max-width:520px"><input id="s_pw" type="password" placeholder="new phone password (at least 6 characters)">
+        <button class="plain" onclick="savePw()">Save phone password</button></div>
+      <p class="mut">Set this on the VPS. Your phone asks for it once a day.</p>
+      <hr style="border-color:#2a3a4a">
       <p><button class="plain" onclick="updateCode()">Update dashboard</button>
         <span class="mut">Gets Claude's latest version. Your settings, login and trades are kept.</span></p>
       <hr style="border-color:#2a3a4a">
@@ -186,6 +191,8 @@ function render() {
   tp.className = "pill " + (!S.market.open ? "bad" : S.market.entry_window ? "ok" : "practice");
   tp.textContent = S.market.time + (S.market.open ? (S.market.entry_window ? " · entry time" : " · outside 10 am–1 pm") : " · market closed");
   document.getElementById("verPill").textContent = "version " + S.version;
+  document.getElementById("phoneInfo").textContent = (S.phone_url ? "Phone link: " + S.phone_url : "Phone link: Tailscale not found on this VPS yet") +
+    (S.has_pw ? " · password set" : " · no password yet");
   if (document.activeElement.id !== "s_app") document.getElementById("s_app").value = S.app_id;
   if (document.activeElement.id !== "s_redirect") document.getElementById("s_redirect").value = S.redirect_uri;
 
@@ -310,6 +317,10 @@ async function addTrade() {
 async function saveSettings() {
   const r = await api("/api/settings", {app_id: s_app.value, secret: s_secret.value, redirect_uri: s_redirect.value, gh_token: s_gh.value});
   s_secret.value = ""; s_gh.value = ""; show(r.ok ? "Settings saved." : r.error, r.ok ? "ok" : "err"); refresh();
+}
+async function savePw() {
+  const r = await api("/api/set_password", {pw: s_pw.value});
+  s_pw.value = ""; show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); refresh();
 }
 async function updateCode() {
   if (!confirm("Download the latest dashboard version and restart it?")) return;
