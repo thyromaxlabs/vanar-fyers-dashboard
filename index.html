@@ -1,128 +1,286 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<title>Vanar Order Dashboard</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanar Order Desk</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("vanar_theme") || "dark"; } catch (e) {}</script>
 <style>
-  :root { --bg:#0f1720; --card:#17212c; --line:#2a3a4a; --txt:#e8eef4; --mut:#93a4b5;
-          --green:#1fbf75; --red:#ef5350; --amber:#f5b041; --blue:#4f8cff; }
+  :root, [data-theme="dark"] {
+    --bg:#0b0e14; --panel:#121722; --panel2:#171e2b; --hover:#1b2333; --line:#232c3c; --line2:#1a2130;
+    --txt:#e7ecf3; --mut:#8b97a9; --dim:#5d6a7e; --input:#0e131c;
+    --green:#16c784; --greenbg:rgba(22,199,132,.13); --red:#f0434f; --redbg:rgba(240,67,79,.14);
+    --amber:#f5b82e; --amberbg:rgba(245,184,46,.14); --blue:#4c8dff; --bluebg:rgba(76,141,255,.14);
+    --greybg:rgba(139,151,169,.14); --shadow:0 1px 0 rgba(255,255,255,.02), 0 8px 24px rgba(0,0,0,.25);
+  }
+  [data-theme="light"] {
+    --bg:#f3f5f9; --panel:#ffffff; --panel2:#f8fafc; --hover:#f1f4f9; --line:#e2e7ef; --line2:#edf0f5;
+    --txt:#0f172a; --mut:#5b6678; --dim:#8a94a6; --input:#ffffff;
+    --green:#05976a; --greenbg:rgba(5,151,106,.10); --red:#d8283a; --redbg:rgba(216,40,58,.09);
+    --amber:#b7791f; --amberbg:rgba(183,121,31,.12); --blue:#2563eb; --bluebg:rgba(37,99,235,.09);
+    --greybg:rgba(91,102,120,.10); --shadow:0 1px 2px rgba(15,23,42,.05), 0 4px 16px rgba(15,23,42,.05);
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:Segoe UI, Arial, sans-serif; background:var(--bg); color:var(--txt); font-size:15px; }
-  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
-  header h1 { font-size:20px; margin:0 12px 0 0; }
-  .pill { padding:5px 12px; border-radius:20px; font-weight:600; font-size:13px; }
-  .practice { background:#3d3417; color:var(--amber); }
-  .live { background:#3d1717; color:var(--red); }
-  .ok { background:#123526; color:var(--green); }
-  .bad { background:#3d1717; color:var(--red); }
-  .grey { background:#25313d; color:var(--mut); }
-  main { padding:16px 20px; display:grid; gap:16px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  h2 { font-size:16px; margin:0 0 10px; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--mut); font-weight:600; font-size:13px; }
-  button { border:0; border-radius:8px; padding:9px 16px; font-weight:700; cursor:pointer; font-size:14px; }
-  button:disabled { opacity:.4; cursor:not-allowed; }
-  .place { background:var(--green); color:#03170d; font-size:16px; padding:11px 22px; }
-  .exitall { background:var(--red); color:white; font-size:16px; padding:11px 22px; }
-  .plain { background:#2a3a4a; color:var(--txt); }
-  .warn { color:var(--amber); }
-  .err { color:var(--red); }
-  .good { color:var(--green); }
-  .mut { color:var(--mut); font-size:13px; }
-  input { background:#0f1720; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 8px; width:100%; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
-  label { font-size:12px; color:var(--mut); display:block; margin-bottom:3px; }
-  details summary { cursor:pointer; font-weight:700; }
-  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
-  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
-  .tile .k { color:var(--mut); font-size:12px; } .tile .v { font-size:20px; font-weight:700; margin-top:2px; }
+  html, body { background:var(--bg); }
+  body { margin:0; color:var(--txt); font:14px/1.45 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+         -webkit-font-smoothing:antialiased; }
+  .num, td, .kpi .v { font-variant-numeric:tabular-nums; }
+  svg.i { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; vertical-align:-3px; }
+
+  /* mode strip + header */
+  .strip { height:3px; background:var(--amber); }
+  body.live .strip { background:var(--red); }
+  header { position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--panel) 92%, transparent);
+           backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  .hbar { max-width:1440px; margin:0 auto; display:flex; align-items:center; gap:14px; padding:10px 20px; }
+  .brand { display:flex; align-items:center; gap:10px; min-width:0; }
+  .logo { width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg, var(--blue), #7c5cff); display:grid; place-items:center; color:#fff; }
+  .logo svg { width:18px; height:18px; }
+  .bname { font-weight:700; font-size:15px; letter-spacing:.2px; white-space:nowrap; }
+  .bsub { color:var(--mut); font-size:11px; margin-top:-2px; white-space:nowrap; }
+  .mode { display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:8px; font-weight:800; font-size:12px; letter-spacing:.6px;
+          text-transform:uppercase; border:1px solid transparent; white-space:nowrap; }
+  .mode .d { width:8px; height:8px; border-radius:50%; background:currentColor; box-shadow:0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
+  .mode.practice { color:var(--amber); background:var(--amberbg); border-color:color-mix(in srgb, var(--amber) 35%, transparent); }
+  .mode.live { color:#fff; background:var(--red); animation:pulse 2s infinite; }
+  .mode small { font-weight:600; letter-spacing:0; text-transform:none; opacity:.85; font-size:12px; }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--red) 55%, transparent); } 50% { box-shadow:0 0 0 6px transparent; } }
+  .chips { display:flex; gap:8px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:600;
+          background:var(--greybg); color:var(--mut); white-space:nowrap; }
+  .chip.ok { background:var(--greenbg); color:var(--green); }
+  .chip.bad { background:var(--redbg); color:var(--red); }
+  .chip.warn { background:var(--amberbg); color:var(--amber); }
+  .hright { display:flex; align-items:center; gap:8px; flex:none; }
+  .brand > div { min-width:0; } .mode { flex:none; }
+  button { white-space:nowrap; }
+  .ver { color:var(--dim); font-size:11px; white-space:nowrap; }
+
+  /* buttons */
+  button { font:inherit; border:1px solid transparent; border-radius:8px; padding:8px 14px; font-weight:650; cursor:pointer;
+           display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:filter .15s, background .15s, transform .05s; }
+  button:active { transform:translateY(1px); }
+  button:disabled { opacity:.38; cursor:not-allowed; filter:grayscale(.4); }
+  .place { background:var(--green); color:#04140d; font-size:14px; padding:9px 20px; min-width:104px; box-shadow:0 2px 10px color-mix(in srgb, var(--green) 30%, transparent); }
+  .place:hover:not(:disabled) { filter:brightness(1.08); }
+  .exitall { background:var(--red); color:#fff; }
+  .exitall:hover { filter:brightness(1.08); }
+  .plain { background:var(--panel2); color:var(--txt); border-color:var(--line); }
+  .plain:hover { background:var(--hover); }
+  .ghost { background:transparent; color:var(--mut); border-color:var(--line); padding:7px 9px; }
+  .ghost:hover { color:var(--txt); background:var(--hover); }
+  .sm { padding:6px 10px; font-size:12px; }
+
+  /* banners */
+  .banner { display:none; max-width:1440px; margin:12px auto 0; padding:0 20px; }
+  .banner > div { display:flex; gap:10px; align-items:flex-start; padding:11px 14px; border-radius:10px; font-weight:600; border:1px solid; }
+  .banner.red > div { background:var(--redbg); color:var(--red); border-color:color-mix(in srgb, var(--red) 35%, transparent); }
+  .banner.amber > div { background:var(--amberbg); color:var(--amber); border-color:color-mix(in srgb, var(--amber) 35%, transparent); }
+  .banner span { color:var(--txt); font-weight:500; }
+
+  /* layout */
+  main { max-width:1440px; margin:0 auto; padding:16px 20px 40px; display:grid; gap:16px; }
+  .kpis { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:12px; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; box-shadow:var(--shadow); min-width:0; }
+  .kpi .k { display:flex; align-items:center; gap:6px; color:var(--mut); font-size:11px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; }
+  .kpi .v { font-size:21px; font-weight:700; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kpi .v .px { font-size:inherit; padding:0; }
+  .kpi .v .chg { font-size:12px; font-weight:700; margin-left:6px; padding:1px 6px; border-radius:6px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); overflow:hidden; }
+  .sh { display:flex; align-items:center; gap:10px; padding:13px 16px; border-bottom:1px solid var(--line); }
+  .sh h2 { margin:0; font-size:15px; font-weight:700; display:flex; align-items:center; gap:8px; }
+  .sh .sub { color:var(--mut); font-size:12px; }
+  .sh .right { margin-left:auto; font-weight:700; }
+  .foot { padding:10px 16px; color:var(--mut); font-size:12px; border-top:1px solid var(--line2); }
+
+  /* tables */
   .scroll { overflow-x:auto; }
-  .bar { position:relative; height:10px; background:#2a3a4a; border-radius:5px; margin-top:6px; min-width:140px; }
-  .bar .fill { position:absolute; top:0; bottom:0; left:0; border-radius:5px; }
-  .bar .tick { position:absolute; top:-3px; width:2px; height:16px; background:var(--mut); }
-  .bar .dot { position:absolute; top:-4px; width:18px; height:18px; margin-left:-9px; border-radius:9px; background:var(--txt); border:2px solid var(--bg); }
-  @media (max-width:700px) { main { padding:10px; } .place { width:100%; } header h1 { font-size:17px; } }
-  #msg { position:fixed; bottom:18px; right:18px; max-width:520px; padding:12px 16px; border-radius:8px; display:none; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; }
+  th { position:sticky; top:0; background:var(--panel2); color:var(--mut); font-size:11px; font-weight:700; letter-spacing:.5px; text-transform:uppercase;
+       text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td { padding:11px 12px; border-bottom:1px solid var(--line2); vertical-align:top; }
+  tbody tr:hover td { background:var(--hover); }
+  tbody tr:last-child td { border-bottom:0; }
+  .r { text-align:right; }
+  .sym { font-weight:700; }
+  .ticker { color:var(--dim); font-size:11px; margin-top:2px; }
+  .mut { color:var(--mut); font-size:12px; }
+  .good { color:var(--green); } .err { color:var(--red); } .warn { color:var(--amber); }
+  .lv { display:grid; grid-template-columns:auto auto; column-gap:10px; row-gap:2px; font-size:12px; justify-content:start; }
+  .lv b { color:var(--mut); font-weight:600; }
+  .px { font-weight:700; font-size:14px; padding:1px 4px; border-radius:4px; }
+  .note { margin-top:6px; font-size:12px; padding:6px 8px; border-radius:6px; max-width:280px; }
+  .note.err { background:var(--redbg); } .note.good { background:var(--greenbg); }
+  .empty { text-align:center; color:var(--mut); padding:26px 12px; }
+
+  /* pills */
+  .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.3px; white-space:nowrap; }
+  .p-green { background:var(--greenbg); color:var(--green); }
+  .p-red { background:var(--redbg); color:var(--red); }
+  .p-amber { background:var(--amberbg); color:var(--amber); }
+  .p-blue { background:var(--bluebg); color:var(--blue); }
+  .p-grey { background:var(--greybg); color:var(--mut); }
+  .side-b { color:var(--green); font-weight:700; } .side-s { color:var(--red); font-weight:700; }
+
+  /* live flash */
+  .up { animation:fu 1.2s ease-out; } .down { animation:fd 1.2s ease-out; }
+  @keyframes fu { 0% { background:color-mix(in srgb, var(--green) 35%, transparent); } 100% { background:transparent; } }
+  @keyframes fd { 0% { background:color-mix(in srgb, var(--red) 35%, transparent); } 100% { background:transparent; } }
+
+  /* progress bar */
+  .bar { position:relative; height:6px; background:var(--line); border-radius:3px; margin-top:9px; min-width:140px; }
+  .bar .fill { position:absolute; top:0; bottom:0; left:0; border-radius:3px; }
+  .bar .tick { position:absolute; top:-3px; width:2px; height:12px; background:var(--mut); margin:0; }
+  .bar .dot { position:absolute; top:-4px; width:14px; height:14px; margin-left:-7px; border-radius:7px; background:var(--txt); border:3px solid var(--panel); }
+  .bar .ends { display:flex; justify-content:space-between; font-size:10px; color:var(--dim); position:absolute; top:9px; left:0; right:0; }
+
+  /* forms */
+  .pad { padding:14px 16px 16px; }
+  input { font:inherit; background:var(--input); color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:8px 10px; width:100%; outline:none; }
+  input:focus { border-color:var(--blue); box-shadow:0 0 0 3px var(--bluebg); }
+  input::placeholder { color:var(--dim); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; }
+  label { font-size:11px; color:var(--mut); display:block; margin-bottom:4px; font-weight:600; }
+  details > summary { list-style:none; cursor:pointer; }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary .chev { margin-left:auto; color:var(--mut); transition:transform .2s; }
+  details[open] > summary .chev { transform:rotate(180deg); }
+  details:not([open]) > summary.sh { border-bottom:0; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .group { padding:14px 0; border-top:1px solid var(--line2); }
+  .group:first-child { border-top:0; padding-top:0; }
+  .group h3 { margin:0 0 8px; font-size:13px; display:flex; align-items:center; gap:6px; }
+
+  /* toast */
+  #msg { position:fixed; bottom:20px; right:20px; z-index:50; max-width:460px; padding:12px 16px 12px 14px; border-radius:10px; display:none; white-space:pre-wrap;
+         background:var(--panel); color:var(--txt); border:1px solid var(--line); border-left:4px solid var(--green); box-shadow:0 12px 32px rgba(0,0,0,.35); font-weight:500; }
+  #msg.err { border-left-color:var(--red); } #msg.warn { border-left-color:var(--amber); }
+
+  @media (max-width:1280px) { .bsub { display:none; } }
+  @media (max-width:420px) { .bn2 { display:none; } }
+  @media (max-width:1100px) { .kpis { grid-template-columns:repeat(3, minmax(0,1fr)); } }
+  @media (max-width:760px) {
+    .hbar { flex-wrap:wrap; padding:10px 12px; gap:10px; }
+    .brand { flex:1; } .bsub, .ver { display:none; }
+    .chips { order:3; flex-basis:100%; }
+    .mode small { display:none; }
+    main { padding:12px 10px 90px; gap:12px; }
+    .banner { padding:0 10px; }
+    .kpis { grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+    .kpi { padding:10px 12px; } .kpi .v { font-size:17px; }
+    .sh { padding:12px; flex-wrap:wrap; }
+    .stack thead { display:none; }
+    .stack, .stack tbody, .stack tr, .stack td { display:block; width:100%; }
+    .stack tr { padding:10px 12px; border-bottom:1px solid var(--line); }
+    .stack tbody tr:hover td { background:transparent; }
+    .stack td { border:0; padding:6px 0 6px 38%; position:relative; text-align:right; min-height:28px; }
+    .stack td::before { content:attr(data-l); position:absolute; left:0; top:8px; color:var(--mut); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; text-align:left; }
+    .stack td:not([data-l])::before { content:none; }
+    .stack td.first, .stack td.act, .stack td.empty { padding-left:0; text-align:left; }
+    .stack td.first { font-size:15px; padding-bottom:8px; }
+    .stack td.act:empty { display:none; }
+    .stack td.act > div { width:100%; padding-top:6px; }
+    .stack .bar { margin-left:auto; }
+    header { backdrop-filter:none; background:var(--panel); }
+    .stack .place { width:100%; padding:12px; font-size:15px; }
+    .stack .lv { justify-content:end; }
+    .stack .note { max-width:none; text-align:left; }
+    .stack .bar { min-width:120px; }
+    #exitAllBtn { position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); z-index:30; padding:13px; font-size:15px;
+                  box-shadow:0 8px 24px rgba(0,0,0,.4); }
+    #msg { left:12px; right:12px; bottom:76px; max-width:none; }
+  }
 </style>
 </head>
-<body>
+<body class="practice">
+<div class="strip"></div>
 <header>
-  <h1>Vanar Order Dashboard</h1>
-  <span id="modePill" class="pill grey">…</span>
-  <span id="loginPill" class="pill grey">…</span>
-  <span id="countPill" class="pill grey">…</span>
-  <span id="timePill" class="pill grey">…</span>
-  <span id="verPill" class="pill grey"></span>
-  <span style="flex:1"></span>
-  <button class="exitall" id="exitAllBtn" onclick="exitAll()">Exit all</button>
+  <div class="hbar">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 8-9"/><path d="M15 6h5v5"/></svg></div>
+      <div><div class="bname">Vanar<span class="bn2"> Order Desk</span></div><div class="bsub">Fyers · one-click orders</div></div>
+    </div>
+    <span id="modePill" class="mode practice"><span class="d"></span>…</span>
+    <div class="chips">
+      <span id="loginPill" class="chip">…</span>
+      <span id="countPill" class="chip">…</span>
+      <span id="timePill" class="chip">…</span>
+    </div>
+    <div class="hright">
+      <button class="ghost" id="themeBtn" onclick="toggleTheme()" title="Light / dark"></button>
+      <button class="exitall" id="exitAllBtn" onclick="exitAll()"></button>
+    </div>
+  </div>
 </header>
 
-<div id="loginBanner" style="display:none;background:#5a1d1d;color:#fff;padding:12px 20px;font-weight:600">
-  Fyers login is missing today. On the VPS open "Settings and daily login" and press "Log in to Fyers".
-  Live prices and paper checks wait until you log in.</div>
-<div id="symBanner" style="display:none;background:#4a3b12;color:#fff;padding:10px 20px">
-  Fyers' symbol list hasn't loaded yet, so option names aren't checked. Live Place waits until it loads (it retries every 10 minutes).</div>
-<div id="exitBanner" style="display:none;background:#5a1d1d;color:#fff;padding:12px 20px;font-weight:700">
-  It's past 3:05 pm and you have an open live position. Press "Exit all" before 3:15.</div>
+<div id="loginBanner" class="banner red"><div><svg class="i" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>
+  <div>Fyers login is missing today. <span>On the VPS open "Settings and daily login" and press "Log in to Fyers". Live prices and paper checks wait until you log in.</span></div></div></div>
+<div id="symBanner" class="banner amber"><div><svg class="i" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+  <div>Fyers' symbol list hasn't loaded yet. <span>Option names aren't checked, so live Place waits until it loads (it retries every 10 minutes).</span></div></div></div>
+<div id="exitBanner" class="banner red"><div><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  <div>It's past 3:05 pm and you have an open live position. <span>Press "Exit all" before 3:15.</span></div></div></div>
+
 <main>
-  <div class="tiles">
-    <div class="tile"><div class="k">Nifty 50</div><div class="v" id="tNifty">—</div></div>
-    <div class="tile"><div class="k">India VIX</div><div class="v" id="tVix">—</div></div>
-    <div class="tile"><div class="k">Trades left today</div><div class="v" id="tLeft">—</div></div>
-    <div class="tile"><div class="k">Losses left before daily stop</div><div class="v" id="tLoss">—</div></div>
-    <div class="tile"><div class="k">Time to 3:15 exit</div><div class="v" id="tClock">—</div></div>
-    <div class="tile"><div class="k">Paper P&amp;L today</div><div class="v" id="tPnl">—</div></div>
+  <div class="kpis">
+    <div class="kpi"><div class="k">Nifty 50</div><div class="v" id="tNifty">—</div></div>
+    <div class="kpi"><div class="k">India VIX</div><div class="v" id="tVix">—</div></div>
+    <div class="kpi"><div class="k">Trades left today</div><div class="v" id="tLeft">—</div></div>
+    <div class="kpi"><div class="k">Losses left</div><div class="v" id="tLoss">—</div></div>
+    <div class="kpi"><div class="k">To 3:15 exit</div><div class="v" id="tClock">—</div></div>
+    <div class="kpi"><div class="k">Paper P&amp;L today</div><div class="v" id="tPnl">—</div></div>
   </div>
+
   <section>
-    <h2>Ready trades <span class="mut">(filled in for you; nothing is sent until you press Place)</span></h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Option</th><th>Qty</th><th>Buy at</th><th>Stop / Target (option)</th>
+    <div class="sh"><h2>Ready trades</h2><span class="sub">Filled in for you. Nothing is sent until you press Place.</span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Option</th><th class="r">Qty</th><th class="r">Buy at</th><th class="r">Stop / Target</th>
         <th>Stock levels (Vanar)</th><th>Live prices</th><th>Status</th><th></th></tr></thead>
       <tbody id="tradeRows"></tbody>
     </table></div>
   </section>
 
   <section id="paperBox" style="display:none">
-    <h2>Paper positions <span class="mut">(practice trades with live Fyers prices; nothing is sent)</span>
-      <span id="paperTotal" style="float:right"></span></h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Option</th><th>Qty</th><th>Entry</th><th>Now</th><th>Stop / Target</th><th>Profit / loss</th><th>Status</th><th></th></tr></thead>
+    <div class="sh"><h2>Paper positions</h2><span class="sub">Practice trades with live Fyers prices. Nothing is sent.</span>
+      <span id="paperTotal" class="right"></span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Option</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Now</th><th class="r">Stop / Target</th><th>Profit / loss</th><th>Status</th><th></th></tr></thead>
       <tbody id="paperRows"></tbody>
     </table></div>
-    <p class="mut">Stop and target are checked every 15 seconds while the dashboard runs and you are logged in to Fyers. Open ones close at 3:15 pm.</p>
+    <div class="foot">Stop and target are checked every 15 seconds while the dashboard runs and you are logged in to Fyers. Open ones close at 3:15 pm.</div>
   </section>
 
   <section id="histBox" style="display:none">
-    <h2>Paper results so far <span class="mut" id="histSum"></span></h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Day</th><th>Trades</th><th>Wins</th><th>Profit / loss</th></tr></thead>
+    <div class="sh"><h2>Paper results so far</h2><span class="sub" id="histSum"></span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Day</th><th class="r">Trades</th><th class="r">Wins</th><th class="r">Profit / loss</th></tr></thead>
       <tbody id="histRows"></tbody>
     </table></div>
   </section>
 
   <section>
-    <h2>Open positions <span class="mut">(from Fyers)</span></h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Symbol</th><th>Qty</th><th>Avg buy</th><th>Now</th><th>Profit / loss</th><th>Move stop / target (option price)</th><th></th></tr></thead>
-      <tbody id="posRows"><tr><td colspan="7" class="mut">Log in to Fyers to see positions.</td></tr></tbody>
+    <div class="sh"><h2>Open positions</h2><span class="sub">From Fyers</span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Symbol</th><th class="r">Qty</th><th class="r">Avg buy</th><th class="r">Now</th><th class="r">Profit / loss</th><th>Move stop / target (option price)</th><th></th></tr></thead>
+      <tbody id="posRows"><tr><td colspan="7" class="empty">Log in to Fyers to see positions.</td></tr></tbody>
     </table></div>
   </section>
 
   <section>
-    <h2>Today's orders <span class="mut">(from Fyers)</span></h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Status</th><th></th></tr></thead>
-      <tbody id="ordRows"><tr><td colspan="7" class="mut">—</td></tr></tbody>
+    <div class="sh"><h2>Today's orders</h2><span class="sub">From Fyers</span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th><th>Status</th><th></th></tr></thead>
+      <tbody id="ordRows"><tr><td colspan="7" class="empty">—</td></tr></tbody>
     </table></div>
   </section>
 
   <section>
     <details id="addBox">
-      <summary>Add a ready trade</summary>
-      <p class="mut">Option prices are what Fyers uses for the stop and target. Stock levels are shown for checking only.</p>
+      <summary class="sh"><h2><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add a ready trade</h2>
+        <svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="pad">
+      <p class="mut" style="margin-top:0">Option prices are what Fyers uses for the stop and target. Stock levels are shown for checking only.</p>
       <div class="grid">
         <div><label>NSE symbol (e.g. TCS, HINDUNILVR)</label><input id="f_stock"></div>
         <div><label>CE or PE</label><input id="f_opt"></div>
@@ -137,62 +295,107 @@
         <div><label>Stock TP1</label><input id="f_stock_tp1"></div>
         <div><label>Stock TP2</label><input id="f_stock_tp2"></div>
       </div>
-      <div style="margin-top:8px"><label>Note</label><input id="f_note"></div>
-      <p><button class="plain" onclick="addTrade()">Add to ready trades</button></p>
+      <div style="margin-top:12px"><label>Note</label><input id="f_note"></div>
+      <div style="margin-top:14px"><button class="plain" onclick="addTrade()">Add to ready trades</button></div>
+      </div>
     </details>
   </section>
 
   <section>
     <details id="setBox">
-      <summary>Settings and daily login</summary>
-      <p class="mut">Your App ID and Secret stay in the data folder on this computer only.</p>
-      <div class="grid">
-        <div><label>Fyers App ID (e.g. XB12345-100)</label><input id="s_app"></div>
-        <div><label>Secret key</label><input id="s_secret" type="password" placeholder="saved, type only to change"></div>
-        <div style="grid-column:span 2"><label>Redirect URL (same as in Fyers)</label><input id="s_redirect"></div>
-        <div style="grid-column:span 2"><label>GitHub update key (only needed for the Update button)</label>
-          <input id="s_gh" type="password" placeholder="type only to add or change"></div>
+      <summary class="sh"><h2><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings and daily login</h2>
+        <svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="pad">
+      <div class="group">
+        <h3>Daily Fyers login</h3>
+        <div class="row"><button class="plain" onclick="login()">Log in to Fyers</button><span class="mut">Do this once every trading morning.</span></div>
+        <p class="mut">If you land on another page after logging in, copy that page's whole address and paste it here:</p>
+        <div class="row" style="flex-wrap:nowrap"><input id="s_code" placeholder="paste the address with auth_code=…">
+          <button class="plain" onclick="loginCode()">Finish login</button></div>
       </div>
-      <p><button class="plain" onclick="saveSettings()">Save settings</button></p>
-      <hr style="border-color:#2a3a4a">
-      <p><button class="plain" onclick="login()">Log in to Fyers</button>
-         <span class="mut">Do this once every trading morning.</span></p>
-      <p class="mut">If you land on another page after logging in, copy that page's whole address and paste it here:</p>
-      <div style="display:flex; gap:8px"><input id="s_code" placeholder="paste the address with auth_code=…">
-        <button class="plain" onclick="loginCode()">Finish login</button></div>
-      <hr style="border-color:#2a3a4a">
-      <p><b>Phone access</b> <span class="mut" id="phoneInfo"></span></p>
-      <div style="display:flex; gap:8px; max-width:520px"><input id="s_pw" type="password" placeholder="new phone password (at least 6 characters)">
-        <button class="plain" onclick="savePw()">Save phone password</button></div>
-      <p class="mut">Set this on the VPS. Your phone asks for it once a day.</p>
-      <hr style="border-color:#2a3a4a">
-      <p><button class="plain" onclick="updateCode()">Update dashboard</button>
-        <span class="mut">Gets Claude's latest version. Your settings, login and trades are kept.</span></p>
-      <hr style="border-color:#2a3a4a">
-      <p>Mode: <button class="plain" id="modeBtn" onclick="toggleMode()">…</button>
-        <span class="mut">Practice sends nothing to Fyers. Live sends real orders when you press Place.</span></p>
+      <div class="group">
+        <h3>Mode</h3>
+        <div class="row"><button class="plain" id="modeBtn" onclick="toggleMode()">…</button>
+          <span class="mut">Practice sends nothing to Fyers. Live sends real orders when you press Place.</span></div>
+      </div>
+      <div class="group">
+        <h3>Fyers app</h3>
+        <p class="mut" style="margin-top:0">Your App ID and Secret stay in the data folder on this computer only.</p>
+        <div class="grid">
+          <div><label>Fyers App ID (e.g. XB12345-100)</label><input id="s_app"></div>
+          <div><label>Secret key</label><input id="s_secret" type="password" placeholder="saved, type only to change"></div>
+          <div style="grid-column:span 2"><label>Redirect URL (same as in Fyers)</label><input id="s_redirect"></div>
+          <div style="grid-column:span 2"><label>GitHub update key (only needed for the Update button)</label>
+            <input id="s_gh" type="password" placeholder="type only to add or change"></div>
+        </div>
+        <div style="margin-top:12px"><button class="plain" onclick="saveSettings()">Save settings</button></div>
+      </div>
+      <div class="group">
+        <h3>Phone access</h3>
+        <p class="mut" id="phoneInfo" style="margin-top:0"></p>
+        <div class="row" style="max-width:560px;flex-wrap:nowrap"><input id="s_pw" type="password" placeholder="new phone password (at least 6 characters)">
+          <button class="plain" onclick="savePw()">Save phone password</button></div>
+        <p class="mut">Set this on the VPS. Your phone asks for it once a day.</p>
+      </div>
+      <div class="group">
+        <h3>Updates</h3>
+        <div class="row"><button class="plain" onclick="updateCode()">Update dashboard</button>
+          <span class="pill p-grey" id="verPill"></span>
+          <span class="mut">Gets Claude's latest version. Your settings, login and trades are kept.</span></div>
+      </div>
+      </div>
     </details>
   </section>
 </main>
 <div id="msg"></div>
-
 <script>
 const KEY = "__SESSION_KEY__";
 let S = null, LIVE = {positions:[], orders:[], quotes:{}};
 
-async function api(path, body) {
-  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-Dash-Key":KEY},
-                               body: JSON.stringify(body || {})});
-  return r.json();
+const ICON = {
+  sun: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg class="i" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  power: '<svg class="i" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  list: '<svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+};
+function api(path, body) {
+  return fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-Dash-Key":KEY},
+                      body: JSON.stringify(body || {})}).then(r => r.json());
 }
 function show(text, kind) {
   const m = document.getElementById("msg");
   m.textContent = text; m.style.display = "block";
-  m.style.background = kind === "err" ? "#5a1d1d" : kind === "warn" ? "#4a3b12" : "#14402b";
+  m.className = kind === "err" ? "err" : kind === "warn" ? "warn" : "";
   clearTimeout(m._t); m._t = setTimeout(() => m.style.display = "none", 9000);
 }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function n(x) { return x === undefined || x === null || x === "" ? "—" : x; }
+function inr(x, d) { return "₹" + (+x).toLocaleString("en-IN", {minimumFractionDigits: d ?? 2, maximumFractionDigits: d ?? 2}); }
+function pnl(x, d) { const v = +x || 0; return `<span class="${v >= 0 ? "good" : "err"}">${v > 0 ? "+" : v < 0 ? "−" : ""}${inr(Math.abs(v), d)}</span>`; }
+
+// live-update flash: remembers the last value shown for each key
+const PREV = {};
+function fx(key, v) {
+  if (v == null || v === "") return "";
+  const old = PREV[key]; PREV[key] = +v;
+  if (old == null || isNaN(+v) || old === +v) return "";
+  return +v > old ? " up" : " down";
+}
+function priced(key, v) { return v == null || v === "" ? "—" : `<span class="px${fx(key, v)}">${esc(v)}</span>`; }
+
+const TRADE_PILL = {ready:["Ready","p-blue"], placing:["Sending…","p-amber"], placed:["Placed","p-green"],
+                    practised:["Practised","p-amber"], skipped:["Skipped","p-grey"], expired:["Expired","p-grey"]};
+function tradePill(s) { const p = TRADE_PILL[s] || [s, "p-grey"]; return `<span class="pill ${p[1]}">${esc(p[0])}</span>`; }
+
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("vanar_theme", t); } catch (e) {}
+  document.getElementById("themeBtn").innerHTML = t === "dark" ? ICON.sun : ICON.moon;
+}
+function toggleTheme() { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); }
 
 function dist(t, lp) {
   if (lp == null) return "";
@@ -211,34 +414,39 @@ function bar(p) {
   return `<div class="bar" title="stop ₹${lo} → target ₹${hi}"><div class="fill" style="width:${pos(now)}%;background:${col}"></div>
     <div class="tick" style="left:${pos(e)}%"></div><div class="dot" style="left:${pos(now)}%"></div></div>`;
 }
-function fmtIdx(q) { return q ? `${(+q.lp).toLocaleString("en-IN")} <span class="${+q.chp >= 0 ? "good" : "err"}" style="font-size:13px">${+q.chp >= 0 ? "+" : ""}${(+q.chp).toFixed(2)}%</span>` : "—"; }
+function fmtIdx(key, q) {
+  if (!q) return "—";
+  const up = +q.chp >= 0;
+  return `<span class="px${fx(key, q.lp)}">${(+q.lp).toLocaleString("en-IN")}</span><span class="chg ${up ? "p-green" : "p-red"}">${up ? "+" : ""}${(+q.chp).toFixed(2)}%</span>`;
+}
 function renderTiles() {
   if (!S) return;
   const idx = LIVE.idx || {};
-  document.getElementById("tNifty").innerHTML = fmtIdx(idx.nifty);
-  document.getElementById("tVix").innerHTML = fmtIdx(idx.vix);
-  document.getElementById("tLeft").textContent = `${Math.max(0, S.cap - S.placed)} of ${S.cap}`;
+  document.getElementById("tNifty").innerHTML = fmtIdx("nifty", idx.nifty);
+  document.getElementById("tVix").innerHTML = fmtIdx("vix", idx.vix);
+  const left = Math.max(0, S.cap - S.placed);
+  document.getElementById("tLeft").innerHTML = `<span class="${left ? "" : "err"}">${left}</span> <span class="mut">of ${S.cap}</span>`;
   const ll = Math.max(0, 2 - (S.losses_today || 0));
-  document.getElementById("tLoss").innerHTML = ll ? `${ll} of 2` : '<span class="err">Stop for today</span>';
+  document.getElementById("tLoss").innerHTML = ll ? `${ll} <span class="mut">of 2</span>` : '<span class="err">Stop for today</span>';
   const secs = Math.max(0, (S.secs_to_exit || 0) - Math.floor((Date.now() - S._at) / 1000));
-  document.getElementById("tClock").textContent = secs ? `${Math.floor(secs / 3600)}h ${Math.floor(secs % 3600 / 60)}m ${secs % 60}s` : "—";
-  const tot = +S.paper_day_pnl || 0;
-  document.getElementById("tPnl").innerHTML = `<span class="${tot >= 0 ? "good" : "err"}">₹${tot.toFixed(0)}</span>`;
+  const pad = x => String(x).padStart(2, "0");
+  document.getElementById("tClock").innerHTML = secs ? `<span class="${secs < 900 ? "err" : ""}">${Math.floor(secs / 3600)}:${pad(Math.floor(secs % 3600 / 60))}:${pad(secs % 60)}</span>` : "—";
+  document.getElementById("tPnl").innerHTML = pnl(S.paper_day_pnl, 0);
   const hs = S.history || {days: []};
   document.getElementById("histBox").style.display = hs.days.length ? "block" : "none";
   document.getElementById("histSum").textContent = hs.trades ? `${hs.trades} trades, ${Math.round(hs.wins / hs.trades * 100)}% won, total ₹${hs.pnl.toFixed(0)}` : "";
-  document.getElementById("histRows").innerHTML = hs.days.map(d => `<tr><td>${esc(d.day)}</td><td>${d.trades}</td><td>${d.wins}</td>
-    <td class="${d.pnl >= 0 ? "good" : "err"}">₹${d.pnl.toFixed(0)}</td></tr>`).join("");
+  document.getElementById("histRows").innerHTML = hs.days.map(d => `<tr><td class="first">${esc(d.day)}</td><td class="r" data-l="Trades">${d.trades}</td>
+    <td class="r" data-l="Wins">${d.wins}</td><td class="r" data-l="Profit / loss">${pnl(d.pnl, 0)}</td></tr>`).join("");
 }
 function stockFlag(t, lp) {
   if (lp == null || !t.stock_sl) return "";
   const sl = +t.stock_sl, tp1 = +t.stock_tp1;
   if (t.opt === "PE") {
-    if (lp >= sl) return '<div class="err">Stock is past its stop</div>';
-    if (tp1 && lp <= tp1) return '<div class="good">Stock reached TP1</div>';
+    if (lp >= sl) return '<div class="note err">Stock is past its stop</div>';
+    if (tp1 && lp <= tp1) return '<div class="note good">Stock reached TP1</div>';
   } else {
-    if (lp <= sl) return '<div class="err">Stock is past its stop</div>';
-    if (tp1 && lp >= tp1) return '<div class="good">Stock reached TP1</div>';
+    if (lp <= sl) return '<div class="note err">Stock is past its stop</div>';
+    if (tp1 && lp >= tp1) return '<div class="note good">Stock reached TP1</div>';
   }
   return "";
 }
@@ -247,19 +455,21 @@ function render() {
   if (!S) return;
   document.getElementById("loginBanner").style.display = S.login_missing ? "block" : "none";
   document.getElementById("symBanner").style.display = S.symbols_loaded ? "none" : "block";
+  document.body.className = S.practice ? "practice" : "live";
   const mp = document.getElementById("modePill");
-  mp.className = "pill " + (S.practice ? "practice" : "live");
-  mp.textContent = S.practice ? "PRACTICE MODE (nothing is sent)" : "LIVE MODE (real orders)";
+  mp.className = "mode " + (S.practice ? "practice" : "live");
+  mp.innerHTML = S.practice ? '<span class="d"></span>Practice mode <small>nothing is sent</small>'
+                            : '<span class="d"></span>Live mode <small>real orders</small>';
   document.getElementById("modeBtn").textContent = S.practice ? "Switch to LIVE" : "Switch to PRACTICE";
   const lg = document.getElementById("loginPill");
-  lg.className = "pill " + (S.logged_in ? "ok" : "bad");
-  lg.textContent = S.logged_in ? "Fyers: logged in today" : "Fyers: not logged in";
+  lg.className = "chip " + (S.logged_in ? "ok" : "bad");
+  lg.innerHTML = (S.logged_in ? ICON.check : ICON.x) + (S.logged_in ? "Fyers: logged in today" : "Fyers: not logged in");
   const cp = document.getElementById("countPill");
-  cp.className = "pill " + (S.placed >= S.cap ? "bad" : "grey");
-  cp.textContent = `Trades placed today: ${S.placed} of ${S.cap}`;
+  cp.className = "chip " + (S.placed >= S.cap ? "bad" : "");
+  cp.innerHTML = ICON.list + `Placed today: ${S.placed} of ${S.cap}`;
   const tp = document.getElementById("timePill");
-  tp.className = "pill " + (!S.market.open ? "bad" : S.market.entry_window ? "ok" : "practice");
-  tp.textContent = S.market.time + (S.market.open ? (S.market.entry_window ? " · entry time" : " · outside 10 am–1 pm") : " · market closed");
+  tp.className = "chip " + (!S.market.open ? "bad" : S.market.entry_window ? "ok" : "warn");
+  tp.innerHTML = ICON.clock + esc(S.market.time + (S.market.open ? (S.market.entry_window ? " · entry time" : " · outside 10 am–1 pm") : " · market closed"));
   document.getElementById("verPill").textContent = "version " + S.version;
   document.getElementById("phoneInfo").textContent = (S.phone_url ? "Phone link: " + S.phone_url : "Phone link: Tailscale not found on this VPS yet") +
     (S.has_pw ? " · password set" : " · no password yet");
@@ -271,35 +481,37 @@ function render() {
     const ready = t.status === "ready";
     const can = ready && !t.problems.length && S.placed < S.cap;
     return `<tr>
-      <td><b>${esc(t.stock)} ${esc(t.strike)} ${esc(t.opt)}</b><div class="mut">${esc(t.symbol)}</div>
-          <div class="mut">added ${esc(t.added)} ${esc(t.note)}</div></td>
-      <td>${esc(t.qty)}</td>
-      <td><b>₹${esc(t.limit)}</b></td>
-      <td>SL ₹${esc(t.sl)}<br>Target ₹${esc(t.target)}</td>
-      <td class="mut">Entry ${n(t.stock_entry)}<br>Stop ${n(t.stock_sl)}<br>TP1 ${n(t.stock_tp1)} · TP2 ${n(t.stock_tp2)}</td>
-      <td>Stock ${n(sq)}${dist(t, sq)}<br>Option ${n(oq)}${optx(LIVE.qx && LIVE.qx[t.symbol])}${stockFlag(t, sq)}</td>
-      <td>${esc(t.status)}${t.order_id ? `<div class="mut">#${esc(t.order_id)}</div>` : ""}
-          ${t.live ? `<div class="${t.alert ? "err" : "good"}" style="max-width:260px">${esc(t.live)}</div>` : ""}
-          ${t.problems.length && ready ? `<div class="err">${esc(t.problems.join("; "))}</div>` : ""}</td>
-      <td>${ready ? `<button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
-          <div style="margin-top:6px"><button class="plain" onclick="skip('${t.id}')">Skip</button></div>` : ""}</td></tr>`;
+      <td class="first"><div class="sym">${esc(t.stock)} ${esc(t.strike)} <span class="${t.opt === "PE" ? "err" : "good"}">${esc(t.opt)}</span></div>
+          <div class="ticker">${esc(t.symbol)}</div>
+          <div class="ticker">added ${esc(t.added)} ${esc(t.note)}</div></td>
+      <td class="r" data-l="Qty">${esc(t.qty)}</td>
+      <td class="r" data-l="Buy at"><b>₹${esc(t.limit)}</b></td>
+      <td class="r" data-l="Stop / Target"><div class="err">SL ₹${esc(t.sl)}</div><div class="good">TG ₹${esc(t.target)}</div></td>
+      <td data-l="Stock levels"><div class="lv"><b>Entry</b><span>${n(t.stock_entry)}</span><b>Stop</b><span>${n(t.stock_sl)}</span>
+          <b>TP1</b><span>${n(t.stock_tp1)}</span><b>TP2</b><span>${n(t.stock_tp2)}</span></div></td>
+      <td data-l="Live prices"><div>Stock ${priced("s:" + t.id, sq)}</div>${dist(t, sq)}
+          <div style="margin-top:4px">Option ${priced("o:" + t.id, oq)}</div>${optx(LIVE.qx && LIVE.qx[t.symbol])}${stockFlag(t, sq)}</td>
+      <td data-l="Status">${tradePill(t.status)}${t.order_id ? `<div class="ticker">#${esc(t.order_id)}</div>` : ""}
+          ${t.live ? `<div class="note ${t.alert ? "err" : "good"}">${esc(t.live)}</div>` : ""}
+          ${t.problems.length && ready ? `<div class="note err">${esc(t.problems.join("; "))}</div>` : ""}</td>
+      <td class="act">${ready ? `<div><button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
+          <div style="margin-top:6px"><button class="plain sm" style="width:100%" onclick="skip('${t.id}')">Skip</button></div></div>` : ""}</td></tr>`;
   });
   document.getElementById("tradeRows").innerHTML = rows.join("") ||
-    '<tr><td colspan="8" class="mut">No ready trades yet.</td></tr>';
+    '<tr><td colspan="8" class="empty">No ready trades yet.</td></tr>';
 
   const papers = S.trades.filter(t => t.paper && (t.added || "").slice(0, 10) === S.today);
   document.getElementById("paperBox").style.display = papers.length ? "block" : "none";
-  const tot = +S.paper_day_pnl || 0;
-  document.getElementById("paperTotal").innerHTML = `Today: <span class="${tot >= 0 ? "good" : "err"}">₹${tot.toFixed(2)}</span>`;
+  document.getElementById("paperTotal").innerHTML = `<span class="mut">Today</span> ${pnl(S.paper_day_pnl)}`;
   document.getElementById("paperRows").innerHTML = papers.slice().reverse().map(t => {
     const p = t.paper, pl = +p.pnl || 0;
-    return `<tr><td><b>${esc(t.stock)} ${esc(t.strike)} ${esc(t.opt)}</b><div class="mut">${esc(p.symbol)}</div></td>
-      <td>${esc(p.qty)}</td><td>₹${esc(p.entry)}<div class="mut">${esc(p.opened)}</div></td>
-      <td>${p.open ? n(p.ltp) : `₹${esc(p.exit)}<div class="mut">${esc(p.closed)}</div>`}</td>
-      <td>SL ₹${esc(p.stop ?? p.sl)}${p.step ? ` <span class="good">(moved up after TP${p.step})</span>` : ""}<br>Target ₹${esc(p.target)}</td>
-      <td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}${bar(p)}</td>
-      <td>${p.open ? "Open" : esc(p.reason)}</td>
-      <td>${p.open ? `<button class="plain" onclick="paperExit('${t.id}')">Exit (paper)</button>` : ""}</td></tr>`;
+    return `<tr><td class="first"><div class="sym">${esc(t.stock)} ${esc(t.strike)} <span class="${t.opt === "PE" ? "err" : "good"}">${esc(t.opt)}</span></div><div class="ticker">${esc(p.symbol)}</div></td>
+      <td class="r" data-l="Qty">${esc(p.qty)}</td><td class="r" data-l="Entry">₹${esc(p.entry)}<div class="ticker">${esc(p.opened)}</div></td>
+      <td class="r" data-l="Now">${p.open ? priced("p:" + t.id, p.ltp) : `₹${esc(p.exit)}<div class="ticker">${esc(p.closed)}</div>`}</td>
+      <td class="r" data-l="Stop / Target"><div class="err">SL ₹${esc(p.stop ?? p.sl)}</div>${p.step ? `<div class="good mut">moved up after TP${p.step}</div>` : ""}<div class="good">TG ₹${esc(p.target)}</div></td>
+      <td data-l="Profit / loss"><div><b class="px${fx("pl:" + t.id, pl)}">${pnl(pl)}</b>${bar(p)}</div></td>
+      <td data-l="Status">${p.open ? '<span class="pill p-blue">Open</span>' : `<span class="pill ${pl >= 0 ? "p-green" : "p-red"}">${esc(p.reason)}</span>`}</td>
+      <td class="act">${p.open ? `<div><button class="plain sm" onclick="paperExit('${t.id}')">Exit (paper)</button></div>` : ""}</td></tr>`;
   }).join("");
 }
 
@@ -311,21 +523,26 @@ function renderLive() {
   document.getElementById("posRows").innerHTML = pos.map(p => {
     const open = +p.netQty !== 0;
     const pl = +(p.pl ?? 0);
-    return `<tr><td>${esc(p.symbol)}</td><td>${esc(p.netQty)}</td><td>${esc(p.buyAvg ?? p.netAvg)}</td>
-      <td>${esc(p.ltp)}</td><td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}</td>
-      <td>${open ? `<div style="display:flex;gap:6px"><input placeholder="new stop" id="sl_${esc(p.id)}" style="width:90px">
-          <input placeholder="new target" id="tg_${esc(p.id)}" style="width:90px">
-          <button class="plain" onclick="legs('${esc(p.id)}', ${+(p.buyAvg ?? p.netAvg)})">Update</button></div>` : ""}</td>
-      <td>${open ? `<button class="exitall" style="padding:8px 14px;font-size:14px" onclick="exitOne('${esc(p.id)}')">Exit</button>` : ""}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="mut">${S && S.logged_in ? "No positions today." : "Log in to Fyers to see positions."}</td></tr>`;
+    return `<tr><td class="first"><div class="sym">${esc(p.symbol)}</div></td><td class="r" data-l="Qty">${esc(p.netQty)}</td>
+      <td class="r" data-l="Avg buy">${esc(p.buyAvg ?? p.netAvg)}</td>
+      <td class="r" data-l="Now">${priced("lp:" + p.id, p.ltp)}</td><td class="r" data-l="Profit / loss"><b class="px${fx("lpl:" + p.id, pl)}">${pnl(pl)}</b></td>
+      <td data-l="Move stop / target">${open ? `<div class="row" style="flex-wrap:nowrap"><input placeholder="new stop" id="sl_${esc(p.id)}" style="width:96px">
+          <input placeholder="new target" id="tg_${esc(p.id)}" style="width:96px">
+          <button class="plain sm" onclick="legs('${esc(p.id)}', ${+(p.buyAvg ?? p.netAvg)})">Update</button></div>` : ""}</td>
+      <td class="act">${open ? `<div><button class="exitall sm" onclick="exitOne('${esc(p.id)}')">Exit</button></div>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty">${S && S.logged_in ? "No positions today." : "Log in to Fyers to see positions."}</td></tr>`;
 
-  const st = {1:"Cancelled",2:"Filled",4:"Sending",5:"Rejected",6:"Pending",7:"Expired"};
-  document.getElementById("ordRows").innerHTML = (LIVE.orders || []).slice().reverse().map(o => `<tr>
-      <td>${esc((o.orderDateTime || "").slice(-8))}</td><td>${esc(o.symbol)}</td><td>${o.side == 1 ? "Buy" : "Sell"}</td>
-      <td>${esc(o.qty)}${o.filledQty && +o.filledQty !== +o.qty ? `<div class="err">${esc(o.filledQty)} filled</div>` : ""}</td><td>${esc(o.tradedPrice || o.limitPrice || o.stopPrice)}</td>
-      <td>${esc(st[o.status] || o.status)}<div class="mut">${esc(o.message || "")}</div></td>
-      <td>${o.status == 6 ? `<button class="plain" onclick="cancelOrd('${esc(o.id)}')">Cancel</button>` : ""}</td></tr>`).join("")
-    || '<tr><td colspan="7" class="mut">—</td></tr>';
+  const st = {1:["Cancelled","p-grey"],2:["Filled","p-green"],4:["Sending","p-amber"],5:["Rejected","p-red"],6:["Pending","p-blue"],7:["Expired","p-grey"]};
+  document.getElementById("ordRows").innerHTML = (LIVE.orders || []).slice().reverse().map(o => {
+    const s = st[o.status] || [o.status, "p-grey"];
+    return `<tr>
+      <td data-l="Time" class="num">${esc((o.orderDateTime || "").slice(-8))}</td><td class="first"><div class="sym">${esc(o.symbol)}</div></td>
+      <td data-l="Side">${o.side == 1 ? '<span class="side-b">BUY</span>' : '<span class="side-s">SELL</span>'}</td>
+      <td class="r" data-l="Qty">${esc(o.qty)}${o.filledQty && +o.filledQty !== +o.qty ? `<div class="err">${esc(o.filledQty)} filled</div>` : ""}</td>
+      <td class="r" data-l="Price">${esc(o.tradedPrice || o.limitPrice || o.stopPrice)}</td>
+      <td data-l="Status"><span class="pill ${s[1]}">${esc(s[0])}</span>${o.message ? `<div class="mut">${esc(o.message)}</div>` : ""}</td>
+      <td class="act">${o.status == 6 ? `<div><button class="plain sm" onclick="cancelOrd('${esc(o.id)}')">Cancel</button></div>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty">${S && S.logged_in ? "No orders today." : "Log in to Fyers to see orders."}</td></tr>`;
 }
 
 async function refresh() {
@@ -416,6 +633,8 @@ async function toggleMode() {
   await api("/api/mode", {practice: !goLive}); refresh();
 }
 
+setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+document.getElementById("exitAllBtn").innerHTML = ICON.power + "Exit all";
 refresh(); setInterval(refresh, 5000); setInterval(renderTiles, 1000);
 setTimeout(refreshLive, 800); setInterval(refreshLive, 10000);
 </script>
