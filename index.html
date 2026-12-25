@@ -238,6 +238,8 @@
 <div id="exitBanner" class="banner red"><div><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
   <div>It's past 3:05 pm and you have an open live position. <span>Press "Exit all" before 3:15.</span></div></div></div>
 
+<div id="stopBanner" class="banner red"><div><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>
+  <div id="stopText"></div></div></div>
 <div id="capBanner" class="banner amber"><div><svg class="i" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
   <div id="capText"></div></div></div>
 
@@ -248,7 +250,7 @@
     <div class="kpi"><div class="k">Trades left today</div><div class="v" id="tLeft">—</div></div>
     <div class="kpi"><div class="k">Losses left</div><div class="v" id="tLoss">—</div></div>
     <div class="kpi"><div class="k">To 3:15 exit</div><div class="v" id="tClock">—</div></div>
-    <div class="kpi"><div class="k">Paper P&amp;L today</div><div class="v" id="tPnl">—</div></div>
+    <div class="kpi"><div class="k">Paper P&amp;L today (after costs)</div><div class="v" id="tPnl">—</div></div>
   </div>
 
   <section>
@@ -282,8 +284,17 @@
     <ul class="feed" id="alertFeed"></ul>
   </section>
 
+  <section id="goBox">
+    <div class="sh"><h2>Go-live check</h2><span class="sub" id="goSub"></span><span class="right" id="goVerdict"></span></div>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Measure</th><th class="r">Paper result</th><th class="r">Your bar</th><th>Status</th></tr></thead>
+      <tbody id="goRows"></tbody>
+    </table></div>
+    <div class="foot" id="goFoot"></div>
+  </section>
+
   <section id="histBox" style="display:none">
-    <div class="sh"><h2>Paper results so far</h2><span class="sub" id="histSum"></span></div>
+    <div class="sh"><h2>Paper results so far</h2><span class="sub" id="histSum"></span><span class="sub right">after charges</span></div>
     <div class="scroll"><table class="stack">
       <thead><tr><th>Day</th><th class="r">Trades</th><th class="r">Wins</th><th class="r">Profit / loss</th></tr></thead>
       <tbody id="histRows"></tbody>
@@ -348,6 +359,19 @@
         <h3>Mode</h3>
         <div class="row"><button class="plain" id="modeBtn" onclick="toggleMode()">…</button>
           <span class="mut">Practice sends nothing to Fyers. Live sends real orders when you press Place.</span></div>
+      </div>
+      <div class="group">
+        <h3>Daily loss stop and go-live bar</h3>
+        <p class="mut" style="margin-top:0">Leave a box empty to turn it off. The loss stop blocks Place for the rest of the day once the day's loss reaches it (paper and live). It never closes or changes an open position.</p>
+        <div class="grid">
+          <div><label>Daily loss stop (₹)</label><input id="r_daily_stop" inputmode="decimal" placeholder="off"></div>
+          <div><label>Go-live: net total after costs at least (₹)</label><input id="r_bar_net" inputmode="decimal" placeholder="not set"></div>
+          <div><label>Go-live: worst day no worse than a loss of (₹)</label><input id="r_bar_worst" inputmode="decimal" placeholder="not set"></div>
+          <div><label>Go-live: win rate at least (%)</label><input id="r_bar_winrate" inputmode="decimal" placeholder="not set"></div>
+          <div><label>Go-live: at least this many trades</label><input id="r_bar_trades" inputmode="numeric" placeholder="not set"></div>
+        </div>
+        <div style="margin-top:12px"><button class="plain" onclick="saveRisk()">Save</button></div>
+        <p class="mut" id="chargesInfo"></p>
       </div>
       <div class="group">
         <h3>Fyers app</h3>
@@ -489,6 +513,7 @@ function smartCheck(t, sq, oq, q) {
   const now = mins(S.market.hhmm), added = mins((t.added || "").slice(11));
   if (S.placed >= S.cap) bad.push("No trades left today (" + S.cap + " used).");
   if ((S.losses_today || 0) >= 2) bad.push("2 losses today. Your rule says stop for the day.");
+  if (stopHit()) bad.push("Your daily loss stop is reached, so Place is locked today.");
   if (now != null && added != null) {
     const age = now - added;
     if (age > 90) bad.push(`Signal is ${age} min old; it has probably moved on.`);
@@ -608,11 +633,49 @@ function renderSummary(papers) {
   if (sl.length) L.push(`Stop hit on ${sl.length} trade${sl.length > 1 ? "s" : ""} (${pnl(sumOf(sl), 0)}).`);
   if (eod.length) L.push(`${eod.length} trade${eod.length > 1 ? "s were" : " was"} closed at 3:15 without reaching stop or target (${pnl(sumOf(eod), 0)}).`);
   if (you.length) L.push(`You closed ${you.length} by hand (${pnl(sumOf(you), 0)}).`);
+  const cost = closed.reduce((s, t) => s + ((t.paper.costs || {}).total || 0), 0);
+  if (cost) L.push(`Charges and price gaps took ₹${Math.round(cost).toLocaleString("en-IN")} (already taken off the figures above).`);
   const best = closed.slice().sort((a, b) => b.paper.pnl - a.paper.pnl)[0];
   if (best && best.paper.pnl > 0) L.push(`Best: ${esc(best.stock)} ${esc(best.strike)} ${esc(best.opt)} (${pnl(best.paper.pnl, 0)}).`);
   L.push(tot >= 2000 ? "Today met your ₹2,000 goal." : `Today was ₹${Math.round(2000 - tot).toLocaleString("en-IN")} short of your ₹2,000 goal.`);
   document.getElementById("sumLessons").innerHTML = L.map(x => `<li>${x}</li>`).join("");
 }
+function dayNet() {
+  if (S.practice) return +S.paper_day_pnl || 0;
+  return (LIVE.positions || []).reduce((a, p) => a + (+p.pl || 0), 0);
+}
+function stopHit() { const lim = S.risk && S.risk.daily_stop; return !!(lim && lim > 0 && dayNet() <= -lim); }
+function renderStop() {
+  const lim = S.risk && S.risk.daily_stop, hit = stopHit();
+  document.getElementById("stopBanner").style.display = hit ? "block" : "none";
+  document.getElementById("stopText").innerHTML = hit ? `Daily loss stop reached (${money(dayNet())} today, stop ₹${(+lim).toLocaleString("en-IN")}). <span>Place is locked for the rest of the day. Open positions are not touched.</span>` : "";
+}
+const money = v => v == null ? "—" : (v < 0 ? "−" : "") + "₹" + Math.abs(Math.round(v)).toLocaleString("en-IN");
+function renderGo() {
+  const r = S.test; if (!r) return;
+  document.getElementById("goSub").textContent = `Paper test ${r.start.slice(8)} Dec to 5 Jan`;
+  const fmt = c => c.name === "Win rate" ? (c.have == null ? "—" : c.have + "%") : c.name === "Number of trades" ? String(c.have ?? 0) : money(c.have);
+  const fbar = c => !c.set ? '<span class="mut">not set</span>' : c.name === "Win rate" ? `at least ${c.bar}%` : c.name === "Number of trades" ? `at least ${c.bar}`
+    : c.name === "Worst day" ? `no worse than −₹${Math.abs(c.bar).toLocaleString("en-IN")}` : `at least ${money(c.bar)}`;
+  const st = c => !c.set ? '<span class="pill p-grey">Not set</span>' : c.ok ? '<span class="pill p-green">Met</span>' : '<span class="pill p-amber">Not yet</span>';
+  document.getElementById("goRows").innerHTML = r.checks.map(c => `<tr><td class="first"><div class="sym">${esc(c.name)}</div></td>
+    <td class="r" data-l="Paper result">${fmt(c)}</td><td class="r" data-l="Your bar">${fbar(c)}</td><td data-l="Status">${st(c)}</td></tr>`).join("");
+  document.getElementById("goVerdict").innerHTML = !r.all_set ? '<span class="pill p-grey">Bar not set</span>'
+    : r.passed ? '<span class="pill p-green">Bar met</span>' : '<span class="pill p-amber">Bar not met yet</span>';
+  document.getElementById("goFoot").textContent = (r.trades ? `${r.trades} paper trades over ${r.days} day${r.days > 1 ? "s" : ""}, recorded in this dashboard from ${r.first_day}. ` : "No paper trades recorded in this dashboard yet. ")
+    + "Paper trades made before the dashboard started (the Phoenix log from 19 Dec) aren't counted here. Set your bar under Settings.";
+  const set = (id, v) => { const el = document.getElementById(id); if (document.activeElement !== el) el.value = v == null ? "" : v; };
+  const k = S.risk || {};
+  set("r_daily_stop", k.daily_stop); set("r_bar_net", k.bar_net); set("r_bar_worst", k.bar_worst); set("r_bar_winrate", k.bar_winrate); set("r_bar_trades", k.bar_trades);
+  const ch = S.charges;
+  if (ch) document.getElementById("chargesInfo").textContent = `Costs taken off paper trades (Fyers' charges list): ₹${ch.brokerage_per_order} per order, STT ${ch.stt_sell * 100}% on the sell, exchange ${(ch.exchange * 100).toFixed(4)}%, clearing ${(ch.clearing * 100).toFixed(3)}%, SEBI and stamp duty, 18% GST, plus half the buy/sell price gap when a trade exits at market.`;
+}
+async function saveRisk() {
+  const b = {}; ["daily_stop","bar_net","bar_worst","bar_winrate","bar_trades"].forEach(k => b[k] = document.getElementById("r_" + k).value);
+  const r = await api("/api/risk", b);
+  show(r.ok ? "Saved." : r.error, r.ok ? "ok" : "err"); refresh();
+}
+
 function renderCap() {
   const lost = (S.losses_today || 0) >= 2, full = S.placed >= S.cap;
   const b = document.getElementById("capBanner");
@@ -624,7 +687,7 @@ function renderCap() {
 
 function render() {
   if (!S) return;
-  renderCap();
+  renderCap(); renderStop(); renderGo();
   document.getElementById("loginBanner").style.display = S.login_missing ? "block" : "none";
   document.getElementById("symBanner").style.display = S.symbols_loaded ? "none" : "block";
   document.body.className = S.practice ? "practice" : "live";
@@ -651,7 +714,7 @@ function render() {
   const rows = S.trades.slice().reverse().map(t => {
     const sq = LIVE.quotes[`NSE:${t.stock.toUpperCase()}-EQ`], oq = LIVE.quotes[t.symbol];
     const ready = t.status === "ready";
-    const can = ready && !t.problems.length && S.placed < S.cap;
+    const can = ready && !t.problems.length && S.placed < S.cap && !stopHit();
     return `<tr>
       <td class="first"><div class="sym">${esc(t.stock)} ${esc(t.strike)} <span class="${t.opt === "PE" ? "err" : "good"}">${esc(t.opt)}</span></div>
           <div class="ticker">${esc(t.symbol)}</div>
@@ -675,14 +738,15 @@ function render() {
 
   const papers = S.trades.filter(t => t.paper && (t.added || "").slice(0, 10) === S.today);
   document.getElementById("paperBox").style.display = papers.length ? "block" : "none";
-  document.getElementById("paperTotal").innerHTML = `<span class="mut">Today</span> ${pnl(S.paper_day_pnl)}`;
+  document.getElementById("paperTotal").innerHTML = `<span class="mut">Today after costs</span> ${pnl(S.paper_day_pnl)}`;
   document.getElementById("paperRows").innerHTML = papers.slice().reverse().map(t => {
     const p = t.paper, pl = +p.pnl || 0;
     return `<tr><td class="first"><div class="sym">${esc(t.stock)} ${esc(t.strike)} <span class="${t.opt === "PE" ? "err" : "good"}">${esc(t.opt)}</span></div><div class="ticker">${esc(p.symbol)}</div></td>
       <td class="r" data-l="Qty">${esc(p.qty)}</td><td class="r" data-l="Entry">₹${esc(p.entry)}<div class="ticker">${esc(p.opened)}</div></td>
       <td class="r" data-l="Now">${p.open ? priced("p:" + t.id, p.ltp) : `₹${esc(p.exit)}<div class="ticker">${esc(p.closed)}</div>`}</td>
       <td class="r" data-l="Stop / Target"><div class="err">SL ₹${esc(p.stop ?? p.sl)}</div>${p.step ? `<div class="good mut">moved up after TP${p.step}</div>` : ""}<div class="good">TG ₹${esc(p.target)}</div></td>
-      <td data-l="Profit / loss"><div><b class="px${fx("pl:" + t.id, pl)}">${pnl(pl)}</b>${bar(p)}</div></td>
+      <td data-l="Profit / loss"><div><b class="px${fx("pl:" + t.id, pl)}">${pnl(pl)}</b>
+          ${p.costs ? `<div class="ticker">before costs ${pnl(p.gross)} · charges ₹${(+p.costs.charges).toFixed(0)}${+p.costs.gap ? ` · price gap ₹${(+p.costs.gap).toFixed(0)}` : ""}</div>` : ""}${bar(p)}</div></td>
       <td data-l="Status">${p.open ? '<span class="pill p-blue">Open</span>' : `<span class="pill ${pl >= 0 ? "p-green" : "p-red"}">${esc(p.reason)}</span>`}</td>
       <td class="act">${p.open ? `<div><button class="plain sm" onclick="paperExit('${t.id}')">Exit (paper)</button></div>` : ""}</td></tr>`;
   }).join("");

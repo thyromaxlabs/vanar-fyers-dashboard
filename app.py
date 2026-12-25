@@ -219,21 +219,22 @@ def quotes(symbols):
 INDEXES = {"nifty": "NSE:NIFTY50-INDEX", "vix": "NSE:INDIAVIX-INDEX"}
 
 
-def history():
-    """Paper results by day, from this dashboard's own records."""
+def history(all_days=False):
+    """Paper results by day after charges, from this dashboard's own records."""
     days = {}
     for t in trades():
         p = t.get("paper") or {}
         if not p or p.get("open"):
             continue
-        d = days.setdefault(t.get("added", "")[:10], {"day": t.get("added", "")[:10], "trades": 0, "wins": 0, "pnl": 0.0})
-        pnl = paper_pnl(p)
+        d = days.setdefault(t.get("added", "")[:10], {"day": t.get("added", "")[:10], "trades": 0, "wins": 0, "pnl": 0.0, "gross": 0.0})
+        pnl = paper_net(p)
+        d["gross"] = round(d["gross"] + paper_pnl(p), 2)
         d["trades"] += 1
         d["wins"] += 1 if pnl > 0 else 0
         d["pnl"] = round(d["pnl"] + pnl, 2)
     rows = sorted(days.values(), key=lambda x: x["day"], reverse=True)
     n = sum(r["trades"] for r in rows)
-    return {"days": rows[:20], "trades": n, "wins": sum(r["wins"] for r in rows),
+    return {"days": rows if all_days else rows[:20], "trades": n, "wins": sum(r["wins"] for r in rows),
             "pnl": round(sum(r["pnl"] for r in rows), 2)}
 
 
@@ -344,6 +345,7 @@ def place(tid):
         key = "placed_practice" if practice else "placed_live"
         if s[key] >= MAX_TRADES_PER_DAY:
             raise RuntimeError(f"Daily limit reached ({MAX_TRADES_PER_DAY} trades today).")
+        daily_stop_check(practice)
         if not practice and not market_window()["open"]:
             raise RuntimeError("Market is closed (orders allowed 9:15 am to 3:15 pm, weekdays).")
         order, problems = check_trade(t)
@@ -548,7 +550,8 @@ def paper_update(exit_id=None):
     open_syms = [t["paper"]["symbol"] for t in ts if (t.get("paper") or {}).get("open")]
     if not open_syms:
         return
-    q = quotes(open_syms) if token() else {}
+    qf = quotes_full(open_syms) if token() else {}
+    q = {k: v["lp"] for k, v in qf.items()}
     late = now().strftime("%H:%M") >= "15:15"
     with LOCK:
         ts = trades()
@@ -559,6 +562,9 @@ def paper_update(exit_id=None):
             ltp = q.get(p["symbol"])
             if ltp is not None:
                 p["ltp"] = ltp
+            qq = qf.get(p["symbol"]) or {}
+            if qq.get("bid") and qq.get("ask"):
+                p["bid"], p["ask"] = qq["bid"], qq["ask"]
             last = p["ltp"] if p.get("ltp") is not None else p["entry"]
             stop, step = p.get("stop", p["sl"]), p.get("step", 0)
             risk = p["entry"] - p["sl"]                       # 1R in option price
@@ -599,6 +605,107 @@ def paper_pnl(p):
     if price is None:
         price = p["entry"]
     return round((float(price) - float(p["entry"])) * int(p["qty"]), 2)
+
+
+# Fyers option charges, from fyers.in/charges-list (checked 25 Dec 2026). Change here if Fyers changes them.
+CHARGES = {
+    "brokerage_per_order": 20.0,     # flat per executed order (buy + sell = 2 orders)
+    "stt_sell": 0.0015,              # 0.15% of sell premium
+    "exchange": 0.000355299,         # NSE options 0.0355299% of premium, both sides
+    "clearing": 0.00009,             # 0.009%, both sides
+    "sebi_per_crore": 10.0,          # ₹10 per crore of turnover
+    "ipft_per_crore": 0.01,          # NSE IPFT ₹0.01 per crore
+    "stamp_buy": 0.00003,            # 0.003% of buy value
+    "gst": 0.18,                     # on brokerage + exchange + clearing + SEBI + IPFT
+}
+
+
+def paper_costs(p):
+    """Estimated charges and buy/sell gap for one paper round trip (buy at entry, sell at exit or now)."""
+    qty = int(p["qty"])
+    sell_px = p.get("exit") if not p.get("open") else p.get("ltp")
+    sell_px = float(sell_px if sell_px is not None else p["entry"])
+    buy_v, sell_v = float(p["entry"]) * qty, sell_px * qty
+    turn = buy_v + sell_v
+    c = CHARGES
+    brk = 2 * c["brokerage_per_order"]
+    exch, clr = turn * c["exchange"], turn * c["clearing"]
+    sebi, ipft = turn / 1e7 * c["sebi_per_crore"], turn / 1e7 * c["ipft_per_crore"]
+    gst = (brk + exch + clr + sebi + ipft) * c["gst"]
+    stt, stamp = sell_v * c["stt_sell"], buy_v * c["stamp_buy"]
+    # A target fills as a limit sell (no gap). Stops, 3:15 and your own exits sell at the bid: half the bid/ask gap.
+    gap = 0.0
+    if p.get("reason") != "Target hit" and p.get("bid") and p.get("ask") and float(p["ask"]) > float(p["bid"]):
+        gap = (float(p["ask"]) - float(p["bid"])) / 2 * qty
+    charges = brk + exch + clr + sebi + ipft + gst + stt + stamp
+    return {"charges": round(charges, 2), "gap": round(gap, 2), "total": round(charges + gap, 2)}
+
+
+def paper_net(p):
+    return round(paper_pnl(p) - paper_costs(p)["total"], 2)
+
+
+def risk():
+    c = cfg()
+    def num(k):
+        try:
+            return float(c[k]) if str(c.get(k, "")).strip() != "" else None
+        except (TypeError, ValueError):
+            return None
+    return {k: num(k) for k in ("daily_stop", "bar_net", "bar_worst", "bar_winrate", "bar_trades")}
+
+
+def day_net_paper():
+    return round(sum(paper_net(t["paper"]) for t in trades()
+                     if t.get("paper") and t.get("added", "")[:10] == today()), 2)
+
+
+def day_net_live():
+    """Today's P&L from Fyers positions (Fyers' own figure, before charges)."""
+    positions, _ = live_book()
+    return round(sum(float(p.get("pl") or 0) for p in positions), 2)
+
+
+def daily_stop_check(practice):
+    lim = risk()["daily_stop"]
+    if not lim or lim <= 0:
+        return
+    try:
+        net = day_net_paper() if practice else day_net_live()
+    except Exception as e:
+        raise RuntimeError(f"Your daily loss stop is on, but today's profit/loss couldn't be read from Fyers ({e}), "
+                           "so Place is held. Try again in a minute.")
+    if net <= -lim:
+        raise RuntimeError(f"Daily loss stop reached: today is down ₹{abs(net):,.0f} and your stop is ₹{lim:,.0f}. "
+                           "No new trades today. Open positions are not touched.")
+
+
+TEST_START, TEST_END = "2026-12-19", "2027-01-05"
+
+
+def test_results():
+    h = history(all_days=True)
+    days = [d for d in h["days"] if TEST_START <= d["day"] <= TEST_END]
+    n = sum(d["trades"] for d in days)
+    w = sum(d["wins"] for d in days)
+    r = {"start": TEST_START, "end": TEST_END, "days": len(days), "trades": n,
+         "winrate": round(w / n * 100, 1) if n else None,
+         "net": round(sum(d["pnl"] for d in days), 2),
+         "worst": min((d["pnl"] for d in days), default=None),
+         "first_day": min((d["day"] for d in days), default=None)}
+    b = risk()
+    checks = []
+    def add(name, have, bar, ok, text):
+        checks.append({"name": name, "have": have, "bar": bar, "set": bar is not None,
+                       "ok": (ok if bar is not None and have is not None else None), "text": text})
+    add("Net total after costs", r["net"], b["bar_net"], b["bar_net"] is not None and r["net"] >= b["bar_net"], "at least")
+    add("Worst day", r["worst"], b["bar_worst"], b["bar_worst"] is not None and r["worst"] is not None and r["worst"] >= -abs(b["bar_worst"]), "no worse than −")
+    add("Win rate", r["winrate"], b["bar_winrate"], b["bar_winrate"] is not None and r["winrate"] is not None and r["winrate"] >= b["bar_winrate"], "at least")
+    add("Number of trades", n, b["bar_trades"], b["bar_trades"] is not None and n >= b["bar_trades"], "at least")
+    r["checks"] = checks
+    r["all_set"] = all(c["set"] for c in checks)
+    r["passed"] = r["all_set"] and all(c["ok"] for c in checks)
+    return r
 
 
 # ---------------------------------------------------------------- update from GitHub
@@ -827,7 +934,9 @@ class Handler(BaseHTTPRequestHandler):
                 t["symbol"] = order["symbol"] if order else ""
                 t["problems"] = problems
                 if t.get("paper"):
-                    t["paper"]["pnl"] = paper_pnl(t["paper"])
+                    t["paper"]["gross"] = paper_pnl(t["paper"])
+                    t["paper"]["costs"] = paper_costs(t["paper"])
+                    t["paper"]["pnl"] = paper_net(t["paper"])
                     day_pnl += t["paper"]["pnl"]
                     if not t["paper"].get("open") and t["paper"]["pnl"] < 0:
                         losses += 1
@@ -843,7 +952,8 @@ class Handler(BaseHTTPRequestHandler):
                     "secs_to_exit": max(0, int((now().replace(hour=15, minute=15, second=0, microsecond=0) - now()).total_seconds()))
                                     if now().weekday() < 5 else 0,
                     "has_gh_token": bool(c.get("gh_token")), "has_pw": bool(c.get("pw_hash")),
-                    "phone_url": f"http://{TS['ip']}:{PORT}" if TS["ip"] else "", "paper_day_pnl": round(day_pnl, 2)}
+                    "phone_url": f"http://{TS['ip']}:{PORT}" if TS["ip"] else "", "paper_day_pnl": round(day_pnl, 2),
+                    "risk": risk(), "test": test_results(), "charges": CHARGES}
         if path == "/api/live":
             if not token():
                 return {"ok": True, "positions": [], "orders": [], "quotes": {}}
@@ -856,6 +966,23 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True, "positions": positions, "orders": orders[-30:],
                     "quotes": {k: v["lp"] for k, v in qx.items()}, "qx": qx,
                     "idx": {k: qx.get(v) for k, v in INDEXES.items()}}
+        if path == "/api/risk":
+            c = cfg()
+            for k in ("daily_stop", "bar_net", "bar_worst", "bar_winrate", "bar_trades"):
+                v = str(b.get(k, "")).strip().replace(",", "").replace("₹", "")
+                if v == "":
+                    c.pop(k, None)
+                    continue
+                try:
+                    f = float(v)
+                except ValueError:
+                    raise RuntimeError(f"'{b.get(k)}' is not a number.")
+                if k in ("daily_stop", "bar_worst", "bar_trades", "bar_winrate") and f < 0:
+                    raise RuntimeError("Please type a positive number.")
+                c[k] = f
+            save(CONFIG_FILE, c)
+            log(f"risk settings saved: {json.dumps({k: c.get(k) for k in ('daily_stop','bar_net','bar_worst','bar_winrate','bar_trades')})}")
+            return {"ok": True, "message": "Saved."}
         if path == "/api/settings":
             c = cfg()
             for k in ("app_id", "secret", "redirect_uri", "gh_token"):
