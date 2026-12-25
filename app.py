@@ -194,7 +194,8 @@ def finish_login(code_or_url):
     log("logged in to Fyers")
 
 
-def quotes(symbols):
+def quotes_full(symbols):
+    """symbol -> {lp, chp, bid, ask, vol} from Fyers (prices only, no orders)."""
     out = {}
     if not symbols or not token():
         return out
@@ -203,10 +204,36 @@ def quotes(symbols):
         for d in r.get("d", []) or []:
             v = d.get("v") or {}
             if isinstance(v, dict) and "lp" in v:
-                out[d.get("n")] = v.get("lp")
+                out[d.get("n")] = {"lp": v.get("lp"), "chp": v.get("chp"), "bid": v.get("bid"),
+                                   "ask": v.get("ask"), "vol": v.get("volume")}
     except Exception as e:
         log(f"quotes failed: {e}")
     return out
+
+
+def quotes(symbols):
+    return {k: v["lp"] for k, v in quotes_full(symbols).items()}
+
+
+INDEXES = {"nifty": "NSE:NIFTY50-INDEX", "vix": "NSE:INDIAVIX-INDEX"}
+
+
+def history():
+    """Paper results by day, from this dashboard's own records."""
+    days = {}
+    for t in trades():
+        p = t.get("paper") or {}
+        if not p or p.get("open"):
+            continue
+        d = days.setdefault(t.get("added", "")[:10], {"day": t.get("added", "")[:10], "trades": 0, "wins": 0, "pnl": 0.0})
+        pnl = paper_pnl(p)
+        d["trades"] += 1
+        d["wins"] += 1 if pnl > 0 else 0
+        d["pnl"] = round(d["pnl"] + pnl, 2)
+    rows = sorted(days.values(), key=lambda x: x["day"], reverse=True)
+    n = sum(r["trades"] for r in rows)
+    return {"days": rows[:20], "trades": n, "wins": sum(r["wins"] for r in rows),
+            "pnl": round(sum(r["pnl"] for r in rows), 2)}
 
 
 # ---------------------------------------------------------------- trades
@@ -711,7 +738,7 @@ class Handler(BaseHTTPRequestHandler):
             s, c = state(), cfg()
             expire_old()
             ts = [t for t in trades() if t.get("added", "")[:10] == today()]
-            day_pnl = 0.0
+            day_pnl, losses = 0.0, 0
             for t in ts:
                 order, problems = check_trade(t)
                 t["symbol"] = order["symbol"] if order else ""
@@ -719,6 +746,8 @@ class Handler(BaseHTTPRequestHandler):
                 if t.get("paper"):
                     t["paper"]["pnl"] = paper_pnl(t["paper"])
                     day_pnl += t["paper"]["pnl"]
+                    if not t["paper"].get("open") and t["paper"]["pnl"] < 0:
+                        losses += 1
             return {"ok": True, "practice": s["practice"], "placed": s["placed_practice" if s["practice"] else "placed_live"],
                     "cap": MAX_TRADES_PER_DAY, "logged_in": bool(token()), "app_id": c.get("app_id", ""),
                     "redirect_uri": c.get("redirect_uri", f"http://127.0.0.1:{PORT}/callback"),
@@ -727,6 +756,9 @@ class Handler(BaseHTTPRequestHandler):
                     "login_missing": (now().weekday() < 5 and "09:30" <= now().strftime("%H:%M") <= "15:30"
                                       and not token()),
                     "symbols_loaded": bool(master()),
+                    "losses_today": losses, "history": history(),
+                    "secs_to_exit": max(0, int((now().replace(hour=15, minute=15, second=0, microsecond=0) - now()).total_seconds()))
+                                    if now().weekday() < 5 else 0,
                     "has_gh_token": bool(c.get("gh_token")), "has_pw": bool(c.get("pw_hash")),
                     "phone_url": f"http://{TS['ip']}:{PORT}" if TS["ip"] else "", "paper_day_pnl": round(day_pnl, 2)}
         if path == "/api/live":
@@ -737,7 +769,10 @@ class Handler(BaseHTTPRequestHandler):
             for t in trades():
                 if t.get("added", "")[:10] == today():
                     syms += [f"NSE:{t['stock'].upper()}-EQ", option_symbol(t)]
-            return {"ok": True, "positions": positions, "orders": orders[-30:], "quotes": quotes(syms)}
+            qx = quotes_full(syms + list(INDEXES.values()))
+            return {"ok": True, "positions": positions, "orders": orders[-30:],
+                    "quotes": {k: v["lp"] for k, v in qx.items()}, "qx": qx,
+                    "idx": {k: qx.get(v) for k, v in INDEXES.items()}}
         if path == "/api/settings":
             c = cfg()
             for k in ("app_id", "secret", "redirect_uri", "gh_token"):

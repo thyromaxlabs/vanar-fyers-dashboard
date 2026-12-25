@@ -36,6 +36,15 @@
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
   label { font-size:12px; color:var(--mut); display:block; margin-bottom:3px; }
   details summary { cursor:pointer; font-weight:700; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .tile .k { color:var(--mut); font-size:12px; } .tile .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .scroll { overflow-x:auto; }
+  .bar { position:relative; height:10px; background:#2a3a4a; border-radius:5px; margin-top:6px; min-width:140px; }
+  .bar .fill { position:absolute; top:0; bottom:0; left:0; border-radius:5px; }
+  .bar .tick { position:absolute; top:-3px; width:2px; height:16px; background:var(--mut); }
+  .bar .dot { position:absolute; top:-4px; width:18px; height:18px; margin-left:-9px; border-radius:9px; background:var(--txt); border:2px solid var(--bg); }
+  @media (max-width:700px) { main { padding:10px; } .place { width:100%; } header h1 { font-size:17px; } }
   #msg { position:fixed; bottom:18px; right:18px; max-width:520px; padding:12px 16px; border-radius:8px; display:none; white-space:pre-wrap; }
 </style>
 </head>
@@ -57,39 +66,55 @@
 <div id="symBanner" style="display:none;background:#4a3b12;color:#fff;padding:10px 20px">
   Fyers' symbol list hasn't loaded yet, so option names aren't checked. Live Place waits until it loads (it retries every 10 minutes).</div>
 <main>
+  <div class="tiles">
+    <div class="tile"><div class="k">Nifty 50</div><div class="v" id="tNifty">—</div></div>
+    <div class="tile"><div class="k">India VIX</div><div class="v" id="tVix">—</div></div>
+    <div class="tile"><div class="k">Trades left today</div><div class="v" id="tLeft">—</div></div>
+    <div class="tile"><div class="k">Losses left before daily stop</div><div class="v" id="tLoss">—</div></div>
+    <div class="tile"><div class="k">Time to 3:15 exit</div><div class="v" id="tClock">—</div></div>
+    <div class="tile"><div class="k">Paper P&amp;L today</div><div class="v" id="tPnl">—</div></div>
+  </div>
   <section>
     <h2>Ready trades <span class="mut">(filled in for you; nothing is sent until you press Place)</span></h2>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Option</th><th>Qty</th><th>Buy at</th><th>Stop / Target (option)</th>
         <th>Stock levels (Vanar)</th><th>Live prices</th><th>Status</th><th></th></tr></thead>
       <tbody id="tradeRows"></tbody>
-    </table>
+    </table></div>
   </section>
 
   <section id="paperBox" style="display:none">
     <h2>Paper positions <span class="mut">(practice trades with live Fyers prices; nothing is sent)</span>
       <span id="paperTotal" style="float:right"></span></h2>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Option</th><th>Qty</th><th>Entry</th><th>Now</th><th>Stop / Target</th><th>Profit / loss</th><th>Status</th><th></th></tr></thead>
       <tbody id="paperRows"></tbody>
-    </table>
+    </table></div>
     <p class="mut">Stop and target are checked every 15 seconds while the dashboard runs and you are logged in to Fyers. Open ones close at 3:15 pm.</p>
+  </section>
+
+  <section id="histBox" style="display:none">
+    <h2>Paper results so far <span class="mut" id="histSum"></span></h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Day</th><th>Trades</th><th>Wins</th><th>Profit / loss</th></tr></thead>
+      <tbody id="histRows"></tbody>
+    </table></div>
   </section>
 
   <section>
     <h2>Open positions <span class="mut">(from Fyers)</span></h2>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Symbol</th><th>Qty</th><th>Avg buy</th><th>Now</th><th>Profit / loss</th><th>Move stop / target (option price)</th><th></th></tr></thead>
       <tbody id="posRows"><tr><td colspan="7" class="mut">Log in to Fyers to see positions.</td></tr></tbody>
-    </table>
+    </table></div>
   </section>
 
   <section>
     <h2>Today's orders <span class="mut">(from Fyers)</span></h2>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Status</th><th></th></tr></thead>
       <tbody id="ordRows"><tr><td colspan="7" class="mut">—</td></tr></tbody>
-    </table>
+    </table></div>
   </section>
 
   <section>
@@ -167,6 +192,42 @@ function show(text, kind) {
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function n(x) { return x === undefined || x === null || x === "" ? "—" : x; }
 
+function dist(t, lp) {
+  if (lp == null) return "";
+  const row = (label, lvl) => lvl ? `<div class="mut">${label} ${(+lvl - lp).toFixed(2)} away (${((+lvl - lp) / lp * 100).toFixed(2)}%)</div>` : "";
+  return row("Entry", t.stock_entry) + row("Stop", t.stock_sl) + row("TP1", t.stock_tp1);
+}
+function optx(q) {
+  if (!q) return "";
+  return `<div class="mut">Bid ${n(q.bid)} · Ask ${n(q.ask)} · Vol ${q.vol != null ? (+q.vol).toLocaleString("en-IN") : "—"}</div>`;
+}
+function bar(p) {
+  const lo = +(p.stop ?? p.sl), hi = +p.target, now = +(p.open ? (p.ltp ?? p.entry) : p.exit), e = +p.entry;
+  if (!(hi > lo)) return "";
+  const pos = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  const col = now >= e ? "var(--green)" : "var(--red)";
+  return `<div class="bar" title="stop ₹${lo} → target ₹${hi}"><div class="fill" style="width:${pos(now)}%;background:${col}"></div>
+    <div class="tick" style="left:${pos(e)}%"></div><div class="dot" style="left:${pos(now)}%"></div></div>`;
+}
+function fmtIdx(q) { return q ? `${(+q.lp).toLocaleString("en-IN")} <span class="${+q.chp >= 0 ? "good" : "err"}" style="font-size:13px">${+q.chp >= 0 ? "+" : ""}${(+q.chp).toFixed(2)}%</span>` : "—"; }
+function renderTiles() {
+  if (!S) return;
+  const idx = LIVE.idx || {};
+  document.getElementById("tNifty").innerHTML = fmtIdx(idx.nifty);
+  document.getElementById("tVix").innerHTML = fmtIdx(idx.vix);
+  document.getElementById("tLeft").textContent = `${Math.max(0, S.cap - S.placed)} of ${S.cap}`;
+  const ll = Math.max(0, 2 - (S.losses_today || 0));
+  document.getElementById("tLoss").innerHTML = ll ? `${ll} of 2` : '<span class="err">Stop for today</span>';
+  const secs = Math.max(0, (S.secs_to_exit || 0) - Math.floor((Date.now() - S._at) / 1000));
+  document.getElementById("tClock").textContent = secs ? `${Math.floor(secs / 3600)}h ${Math.floor(secs % 3600 / 60)}m ${secs % 60}s` : "—";
+  const tot = +S.paper_day_pnl || 0;
+  document.getElementById("tPnl").innerHTML = `<span class="${tot >= 0 ? "good" : "err"}">₹${tot.toFixed(0)}</span>`;
+  const hs = S.history || {days: []};
+  document.getElementById("histBox").style.display = hs.days.length ? "block" : "none";
+  document.getElementById("histSum").textContent = hs.trades ? `${hs.trades} trades, ${Math.round(hs.wins / hs.trades * 100)}% won, total ₹${hs.pnl.toFixed(0)}` : "";
+  document.getElementById("histRows").innerHTML = hs.days.map(d => `<tr><td>${esc(d.day)}</td><td>${d.trades}</td><td>${d.wins}</td>
+    <td class="${d.pnl >= 0 ? "good" : "err"}">₹${d.pnl.toFixed(0)}</td></tr>`).join("");
+}
 function stockFlag(t, lp) {
   if (lp == null || !t.stock_sl) return "";
   const sl = +t.stock_sl, tp1 = +t.stock_tp1;
@@ -214,7 +275,7 @@ function render() {
       <td><b>₹${esc(t.limit)}</b></td>
       <td>SL ₹${esc(t.sl)}<br>Target ₹${esc(t.target)}</td>
       <td class="mut">Entry ${n(t.stock_entry)}<br>Stop ${n(t.stock_sl)}<br>TP1 ${n(t.stock_tp1)} · TP2 ${n(t.stock_tp2)}</td>
-      <td>Stock ${n(sq)}<br>Option ${n(oq)}${stockFlag(t, sq)}</td>
+      <td>Stock ${n(sq)}${dist(t, sq)}<br>Option ${n(oq)}${optx(LIVE.qx && LIVE.qx[t.symbol])}${stockFlag(t, sq)}</td>
       <td>${esc(t.status)}${t.order_id ? `<div class="mut">#${esc(t.order_id)}</div>` : ""}
           ${t.problems.length && ready ? `<div class="err">${esc(t.problems.join("; "))}</div>` : ""}</td>
       <td>${ready ? `<button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
@@ -233,7 +294,7 @@ function render() {
       <td>${esc(p.qty)}</td><td>₹${esc(p.entry)}<div class="mut">${esc(p.opened)}</div></td>
       <td>${p.open ? n(p.ltp) : `₹${esc(p.exit)}<div class="mut">${esc(p.closed)}</div>`}</td>
       <td>SL ₹${esc(p.stop ?? p.sl)}${p.step ? ` <span class="good">(moved up after TP${p.step})</span>` : ""}<br>Target ₹${esc(p.target)}</td>
-      <td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}</td>
+      <td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}${bar(p)}</td>
       <td>${p.open ? "Open" : esc(p.reason)}</td>
       <td>${p.open ? `<button class="plain" onclick="paperExit('${t.id}')">Exit (paper)</button>` : ""}</td></tr>`;
   }).join("");
@@ -263,12 +324,12 @@ function renderLive() {
 
 async function refresh() {
   const r = await api("/api/state");
-  if (r.ok) { S = r; render(); }
+  if (r.ok) { r._at = Date.now(); S = r; render(); renderTiles(); }
 }
 async function refreshLive() {
   if (!S || !S.logged_in) { renderLive(); return; }
   const r = await api("/api/live");
-  if (r.ok) { LIVE = r; render(); renderLive(); }
+  if (r.ok) { LIVE = r; render(); renderLive(); renderTiles(); }
 }
 
 async function placeTrade(id) {
@@ -349,7 +410,7 @@ async function toggleMode() {
   await api("/api/mode", {practice: !goLive}); refresh();
 }
 
-refresh(); setInterval(refresh, 5000);
+refresh(); setInterval(refresh, 5000); setInterval(renderTiles, 1000);
 setTimeout(refreshLive, 800); setInterval(refreshLive, 10000);
 </script>
 </body>
