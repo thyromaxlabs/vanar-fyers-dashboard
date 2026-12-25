@@ -107,6 +107,7 @@ def market_window():
         "open": wd and "09:15" <= t <= "15:15",
         "entry_window": wd and "10:00" <= t <= "13:00",
         "time": now().strftime("%a %d %b, %I:%M %p"),
+        "hhmm": t,
     }
 
 
@@ -366,12 +367,16 @@ def place(tid):
                 "message": "Practice mode: nothing was sent to Fyers. This is the order a real click would send."}
 
     try:
+        pre_live_checks(order)
         r = fyers().place_order(order)
     except Exception as e:
         set_status(tid, "ready")
+        if isinstance(e, RuntimeError):
+            raise
         raise RuntimeError(f"Could not reach Fyers: {e}")
     log(f"LIVE place {json.dumps(order)} -> {json.dumps(r)}")
     if r.get("s") == "ok" or r.get("code") in (1101, 201):
+        threading.Thread(target=verify_live, args=(tid, r.get("id"), order), daemon=True).start()
         with LOCK:
             s = state(); s["placed_live"] += 1; save(STATE_FILE, s)
         set_status(tid, "placed", {"sent": order, "order_id": r.get("id"),
@@ -381,7 +386,85 @@ def place(tid):
             msg = "Fyers took the order but did not confirm it. Check the orders list below before doing anything else."
         return {"ok": True, "practice": False, "order": order, "message": msg}
     set_status(tid, "ready")
-    raise RuntimeError(f"Fyers refused the order: {r.get('message') or r}")
+    raise RuntimeError("Fyers refused the order: " + plain_error(r))
+
+
+# ---------------------------------------------------------------- live safety checks
+TOKEN_CODES = {-8, -15, -16, -17, -300}
+
+
+def plain_error(r):
+    """Turns a Fyers reply into plain words (and notices an expired login)."""
+    msg = str(r.get("message") or r)
+    code = r.get("code")
+    low = msg.lower()
+    if code in TOKEN_CODES or ("token" in low and ("expire" in low or "invalid" in low)):
+        save(TOKEN_FILE, {"day": "", "access_token": ""})
+        return "your Fyers login has expired. Press 'Log in to Fyers' again, then retry. (" + msg + ")"
+    if code == 429 or "too many" in msg.lower():
+        return "Fyers is busy (too many requests). Wait a few seconds and press again."
+    if "margin" in msg.lower() or "fund" in msg.lower() or "rms" in msg.lower():
+        return "not enough funds or margin for this order. (" + msg + ")"
+    if "ip" in msg.lower() and ("whitelist" in msg.lower() or "static" in msg.lower() or "register" in msg.lower()):
+        return "Fyers didn't accept the order from this computer's IP. Check the IP in your Fyers API app. (" + msg + ")"
+    return msg
+
+
+def available_funds():
+    """Available balance from Fyers, or None when it can't be read."""
+    try:
+        r = fyers().funds() or {}
+        for row in r.get("fund_limit") or []:
+            if str(row.get("title", "")).strip().lower() == "available balance":
+                return float(row.get("equityAmount"))
+    except Exception as e:
+        log(f"funds check skipped: {e}")
+    return None
+
+
+def pre_live_checks(order):
+    cost = order["limitPrice"] * order["qty"]
+    cash = available_funds()
+    if cash is not None and cash < cost * 1.02:
+        raise RuntimeError(f"Not enough funds: this order needs about ₹{cost:,.0f} and Fyers shows ₹{cash:,.0f} available.")
+    ltp = quotes([order["symbol"]]).get(order["symbol"])
+    if ltp and order["limitPrice"] > ltp * 1.2:
+        raise RuntimeError(f"The buy price ₹{order['limitPrice']} is more than 20% above the live price ₹{ltp}. "
+                           "Check the trade before placing.")
+
+
+def verify_live(tid, oid, order):
+    """After a live Place: reads Fyers' order list (no orders sent) and records what happened."""
+    for wait in (3, 10, 30):
+        time.sleep(wait)
+        try:
+            _, orders = live_book()
+        except Exception as e:
+            log(f"verify failed: {e}")
+            continue
+        mine = next((o for o in orders if str(o.get("id")) == str(oid)), None)
+        if not mine:
+            set_status(tid, "placed", {"live": "Not in Fyers' order list yet. Check the Fyers app.", "alert": True})
+            continue
+        st, filled = mine.get("status"), int(mine.get("filledQty") or 0)
+        if st == 5:
+            set_status(tid, "placed", {"live": "REJECTED by Fyers: " + plain_error(mine), "alert": True})
+            return
+        if st == 1:
+            set_status(tid, "placed", {"live": "Cancelled."})
+            return
+        if st == 6 and not filled:
+            set_status(tid, "placed", {"live": "Waiting to buy at your price (not filled yet)."})
+            continue
+        legs = [o for o in orders if o.get("symbol") == order["symbol"] and o.get("side") == -1 and o.get("status") == 6]
+        part = f"Part filled: {filled} of {order['qty']}. " if filled < order["qty"] else "Filled. "
+        if legs:
+            set_status(tid, "placed", {"live": part + f"Stop/target orders seen in Fyers ({len(legs)}).", "alert": False})
+        else:
+            set_status(tid, "placed", {"live": part + "No stop/target order seen in Fyers' order list. "
+                                       "Open the Fyers app now and check the stop is there; if not, set it there.", "alert": True})
+        if st == 2 and legs:
+            return
 
 
 # ---------------------------------------------------------------- positions / exits
@@ -454,7 +537,7 @@ def change_legs(pid, avg, new_sl, new_tg):
     r = fyers().attach_position_legs(data)
     log(f"LIVE legs {json.dumps(data)} -> {json.dumps(r)}")
     if r.get("s") != "ok":
-        raise RuntimeError(f"Fyers refused: {r.get('message') or r}")
+        raise RuntimeError("Fyers refused: " + plain_error(r))
     return {"ok": True, "message": r.get("message", "Updated.")}
 
 
@@ -813,13 +896,13 @@ class Handler(BaseHTTPRequestHandler):
             if state()["practice"]:
                 return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
             r = exit_position(b.get("id"))
-            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": r.get("message")}
+            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": plain_error(r)}
         if path == "/api/cancel":
             if state()["practice"]:
                 return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}
             r = fyers().cancel_order({"id": b.get("id")})
             log(f"LIVE cancel {b.get('id')} -> {json.dumps(r)}")
-            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": r.get("message")}
+            return {"ok": r.get("s") == "ok", "message": r.get("message", str(r)), "error": plain_error(r)}
         if path == "/api/legs":
             if state()["practice"]:
                 return {"ok": True, "message": "Practice mode: nothing was sent to Fyers."}

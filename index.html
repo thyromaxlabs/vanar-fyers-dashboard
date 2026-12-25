@@ -65,6 +65,8 @@
   Live prices and paper checks wait until you log in.</div>
 <div id="symBanner" style="display:none;background:#4a3b12;color:#fff;padding:10px 20px">
   Fyers' symbol list hasn't loaded yet, so option names aren't checked. Live Place waits until it loads (it retries every 10 minutes).</div>
+<div id="exitBanner" style="display:none;background:#5a1d1d;color:#fff;padding:12px 20px;font-weight:700">
+  It's past 3:05 pm and you have an open live position. Press "Exit all" before 3:15.</div>
 <main>
   <div class="tiles">
     <div class="tile"><div class="k">Nifty 50</div><div class="v" id="tNifty">—</div></div>
@@ -277,6 +279,7 @@ function render() {
       <td class="mut">Entry ${n(t.stock_entry)}<br>Stop ${n(t.stock_sl)}<br>TP1 ${n(t.stock_tp1)} · TP2 ${n(t.stock_tp2)}</td>
       <td>Stock ${n(sq)}${dist(t, sq)}<br>Option ${n(oq)}${optx(LIVE.qx && LIVE.qx[t.symbol])}${stockFlag(t, sq)}</td>
       <td>${esc(t.status)}${t.order_id ? `<div class="mut">#${esc(t.order_id)}</div>` : ""}
+          ${t.live ? `<div class="${t.alert ? "err" : "good"}" style="max-width:260px">${esc(t.live)}</div>` : ""}
           ${t.problems.length && ready ? `<div class="err">${esc(t.problems.join("; "))}</div>` : ""}</td>
       <td>${ready ? `<button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
           <div style="margin-top:6px"><button class="plain" onclick="skip('${t.id}')">Skip</button></div>` : ""}</td></tr>`;
@@ -301,6 +304,9 @@ function render() {
 }
 
 function renderLive() {
+  const t = (S && S.market && S.market.hhmm) || "";
+  const openLive = (LIVE.positions || []).some(p => +p.netQty !== 0);
+  document.getElementById("exitBanner").style.display = (S && !S.practice && openLive && t >= "15:05" && t <= "15:30") ? "block" : "none";
   const pos = (LIVE.positions || []).filter(p => +p.netQty !== 0 || p.realized_profit);
   document.getElementById("posRows").innerHTML = pos.map(p => {
     const open = +p.netQty !== 0;
@@ -316,7 +322,7 @@ function renderLive() {
   const st = {1:"Cancelled",2:"Filled",4:"Sending",5:"Rejected",6:"Pending",7:"Expired"};
   document.getElementById("ordRows").innerHTML = (LIVE.orders || []).slice().reverse().map(o => `<tr>
       <td>${esc((o.orderDateTime || "").slice(-8))}</td><td>${esc(o.symbol)}</td><td>${o.side == 1 ? "Buy" : "Sell"}</td>
-      <td>${esc(o.qty)}</td><td>${esc(o.tradedPrice || o.limitPrice || o.stopPrice)}</td>
+      <td>${esc(o.qty)}${o.filledQty && +o.filledQty !== +o.qty ? `<div class="err">${esc(o.filledQty)} filled</div>` : ""}</td><td>${esc(o.tradedPrice || o.limitPrice || o.stopPrice)}</td>
       <td>${esc(st[o.status] || o.status)}<div class="mut">${esc(o.message || "")}</div></td>
       <td>${o.status == 6 ? `<button class="plain" onclick="cancelOrd('${esc(o.id)}')">Cancel</button>` : ""}</td></tr>`).join("")
     || '<tr><td colspan="7" class="mut">—</td></tr>';
