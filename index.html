@@ -51,6 +51,11 @@
   <button class="exitall" id="exitAllBtn" onclick="exitAll()">Exit all</button>
 </header>
 
+<div id="loginBanner" style="display:none;background:#5a1d1d;color:#fff;padding:12px 20px;font-weight:600">
+  Fyers login is missing today. On the VPS open "Settings and daily login" and press "Log in to Fyers".
+  Live prices and paper checks wait until you log in.</div>
+<div id="symBanner" style="display:none;background:#4a3b12;color:#fff;padding:10px 20px">
+  Fyers' symbol list hasn't loaded yet, so option names aren't checked. Live Place waits until it loads (it retries every 10 minutes).</div>
 <main>
   <section>
     <h2>Ready trades <span class="mut">(filled in for you; nothing is sent until you press Place)</span></h2>
@@ -177,6 +182,8 @@ function stockFlag(t, lp) {
 
 function render() {
   if (!S) return;
+  document.getElementById("loginBanner").style.display = S.login_missing ? "block" : "none";
+  document.getElementById("symBanner").style.display = S.symbols_loaded ? "none" : "block";
   const mp = document.getElementById("modePill");
   mp.className = "pill " + (S.practice ? "practice" : "live");
   mp.textContent = S.practice ? "PRACTICE MODE (nothing is sent)" : "LIVE MODE (real orders)";
@@ -225,7 +232,7 @@ function render() {
     return `<tr><td><b>${esc(t.stock)} ${esc(t.strike)} ${esc(t.opt)}</b><div class="mut">${esc(p.symbol)}</div></td>
       <td>${esc(p.qty)}</td><td>₹${esc(p.entry)}<div class="mut">${esc(p.opened)}</div></td>
       <td>${p.open ? n(p.ltp) : `₹${esc(p.exit)}<div class="mut">${esc(p.closed)}</div>`}</td>
-      <td>SL ₹${esc(p.sl)}<br>Target ₹${esc(p.target)}</td>
+      <td>SL ₹${esc(p.stop ?? p.sl)}${p.step ? ` <span class="good">(moved up after TP${p.step})</span>` : ""}<br>Target ₹${esc(p.target)}</td>
       <td class="${pl >= 0 ? "good" : "err"}">₹${pl.toFixed(2)}</td>
       <td>${p.open ? "Open" : esc(p.reason)}</td>
       <td>${p.open ? `<button class="plain" onclick="paperExit('${t.id}')">Exit (paper)</button>` : ""}</td></tr>`;

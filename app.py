@@ -223,10 +223,11 @@ def check_trade(t):
     if problems:
         return None, problems
     sym = option_symbol(t)
-    info = master().get(sym)
+    rows = master()
+    info = rows.get(sym)
     tick = (info or {}).get("tick") or 0.05
-    if master() and not info:
-        problems.append(f"{sym} not found in Fyers symbol list (check strike/expiry)")
+    if rows and not info:
+        problems.append(f"{sym} is not in Fyers' symbol list. " + suggest(t, rows))
     qty = int(float(t["qty"]))
     if info and info.get("lot") and qty % info["lot"]:
         problems.append(f"quantity {qty} is not a multiple of lot size {info['lot']}")
@@ -240,6 +241,20 @@ def check_trade(t):
         "stopLoss": round_tick(lp - sl, tick), "takeProfit": round_tick(tg - lp, tick),
     }
     return order, problems
+
+
+def suggest(t, rows):
+    """Explains a wrong option name using Fyers' own list."""
+    pre = f"NSE:{t['stock'].upper()}"
+    strike = float(t["strike"])
+    tail = (str(int(strike)) if strike.is_integer() else str(strike)) + t["opt"].upper()
+    opts = [k for k in rows if k.startswith(pre) and k[len(pre):len(pre) + 2].isdigit()]
+    near = [k for k in opts if k.endswith(tail)][:3]
+    if near:
+        return "Did you mean " + " or ".join(near) + "?"
+    if opts:
+        return "This strike isn't listed. Check the strike and the expiry (year of expiry, e.g. 27JAN)."
+    return f"No options found for {t['stock'].upper()}. Use its NSE name (e.g. HINDUNILVR for HUL)."
 
 
 def add_trade(t):
@@ -306,6 +321,8 @@ def place(tid):
         order, problems = check_trade(t)
         if problems:
             raise RuntimeError("Fix first: " + "; ".join(problems))
+        if not practice and not master():
+            raise RuntimeError("Fyers' symbol list hasn't loaded, so the option name can't be checked. Try again in a few minutes.")
         t["status"] = "placing"
         save(TRADES_FILE, ts)
 
@@ -433,11 +450,21 @@ def paper_update(exit_id=None):
             if ltp is not None:
                 p["ltp"] = ltp
             last = p["ltp"] if p.get("ltp") is not None else p["entry"]
+            stop, step = p.get("stop", p["sl"]), p.get("step", 0)
+            risk = p["entry"] - p["sl"]                       # 1R in option price
+            while ltp is not None and risk > 0 and step < 3:
+                nxt = round_tick(p["entry"] + (step + 1) * risk)   # TP1, TP2, TP3
+                if ltp < nxt or nxt >= p["target"]:
+                    break
+                step += 1
+                stop = round_tick(p["entry"] + (step - 1) * risk)  # entry at TP1, TP1 at TP2, TP2 at TP3
+                log(f"PAPER trail: {p['symbol']} reached TP{step}, stop moved to {stop}")
+            p["stop"], p["step"] = stop, step
             reason = px = None
             if t["id"] == exit_id:
                 reason, px = "Exited by you", last
-            elif ltp is not None and ltp <= p["sl"]:
-                reason, px = "Stop hit", p["sl"]
+            elif ltp is not None and ltp <= stop:
+                reason, px = ("Stop hit" if step == 0 else f"Trailing stop hit (after TP{step})"), stop
             elif ltp is not None and ltp >= p["target"]:
                 reason, px = "Target hit", p["target"]
             elif late or t.get("added", "")[:10] != today():
@@ -697,6 +724,9 @@ class Handler(BaseHTTPRequestHandler):
                     "redirect_uri": c.get("redirect_uri", f"http://127.0.0.1:{PORT}/callback"),
                     "has_secret": bool(c.get("secret")), "master": len(master()),
                     "market": market_window(), "trades": ts, "version": version(), "today": today(),
+                    "login_missing": (now().weekday() < 5 and "09:30" <= now().strftime("%H:%M") <= "15:30"
+                                      and not token()),
+                    "symbols_loaded": bool(master()),
                     "has_gh_token": bool(c.get("gh_token")), "has_pw": bool(c.get("pw_hash")),
                     "phone_url": f"http://{TS['ip']}:{PORT}" if TS["ip"] else "", "paper_day_pnl": round(day_pnl, 2)}
         if path == "/api/live":
