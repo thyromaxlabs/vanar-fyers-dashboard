@@ -112,6 +112,7 @@
   .lv b { color:var(--mut); font-weight:600; }
   .px { font-weight:700; font-size:14px; padding:1px 4px; border-radius:4px; }
   .note { margin-top:6px; font-size:12px; padding:6px 8px; border-radius:6px; max-width:280px; }
+  .note { text-align:left; }
   .note.err { background:var(--redbg); } .note.good { background:var(--greenbg); }
   .empty { text-align:center; color:var(--mut); padding:26px 12px; }
 
@@ -158,6 +159,21 @@
          background:var(--panel); color:var(--txt); border:1px solid var(--line); border-left:4px solid var(--green); box-shadow:0 12px 32px rgba(0,0,0,.35); font-weight:500; }
   #msg.err { border-left-color:var(--red); } #msg.warn { border-left-color:var(--amber); }
 
+  .smart { margin-top:8px; font-size:12px; max-width:300px; }
+  .smart ul { margin:4px 0 0; padding-left:16px; color:var(--mut); }
+  .smart li.bad { color:var(--red); } .smart li.chk { color:var(--amber); } .smart li.ok { color:var(--green); }
+  .feed { list-style:none; margin:0; padding:0; }
+  .feed li { display:flex; gap:10px; padding:9px 16px; border-bottom:1px solid var(--line2); align-items:flex-start; }
+  .feed li:last-child { border-bottom:0; }
+  .feed .t { color:var(--dim); font-size:12px; min-width:44px; font-variant-numeric:tabular-nums; padding-top:1px; }
+  .feed .dotc { width:8px; height:8px; border-radius:4px; margin-top:6px; flex:none; }
+  .sumgrid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:1px; background:var(--line2); }
+  .sumgrid > div { background:var(--panel); padding:12px 16px; }
+  .sumgrid .k { color:var(--mut); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
+  .sumgrid .v { font-size:18px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .lessons { margin:0; padding:12px 16px 14px 34px; }
+  .lessons li { margin:3px 0; }
+  @media (max-width:760px) { .sumgrid { grid-template-columns:repeat(2, minmax(0,1fr)); } .smart { max-width:none; } }
   @media (max-width:1280px) { .bsub { display:none; } }
   @media (max-width:420px) { .bn2 { display:none; } }
   @media (max-width:1100px) { .kpis { grid-template-columns:repeat(3, minmax(0,1fr)); } }
@@ -222,6 +238,9 @@
 <div id="exitBanner" class="banner red"><div><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
   <div>It's past 3:05 pm and you have an open live position. <span>Press "Exit all" before 3:15.</span></div></div></div>
 
+<div id="capBanner" class="banner amber"><div><svg class="i" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
+  <div id="capText"></div></div></div>
+
 <main>
   <div class="kpis">
     <div class="kpi"><div class="k">Nifty 50</div><div class="v" id="tNifty">—</div></div>
@@ -249,6 +268,18 @@
       <tbody id="paperRows"></tbody>
     </table></div>
     <div class="foot">Stop and target are checked every 15 seconds while the dashboard runs and you are logged in to Fyers. Open ones close at 3:15 pm.</div>
+  </section>
+
+  <section id="sumBox" style="display:none">
+    <div class="sh"><h2>Today's summary</h2><span class="sub" id="sumSub"></span></div>
+    <div class="sumgrid" id="sumGrid"></div>
+    <ul class="lessons" id="sumLessons"></ul>
+  </section>
+
+  <section id="alertBox" style="display:none">
+    <div class="sh"><h2>Today's alerts</h2><span class="sub">Stop and target moves on paper trades</span>
+      <button class="ghost sm right" id="soundBtn" onclick="toggleSound()"></button></div>
+    <ul class="feed" id="alertFeed"></ul>
   </section>
 
   <section id="histBox" style="display:none">
@@ -451,8 +482,149 @@ function stockFlag(t, lp) {
   return "";
 }
 
+// ---------- smart helpers (advice only: they never place, block or change an order)
+function mins(hhmm) { const m = /(\d{1,2}):(\d{2})/.exec(hhmm || ""); return m ? +m[1] * 60 + +m[2] : null; }
+function smartCheck(t, sq, oq, q) {
+  const bad = [], chk = [], ok = [];
+  const now = mins(S.market.hhmm), added = mins((t.added || "").slice(11));
+  if (S.placed >= S.cap) bad.push("No trades left today (" + S.cap + " used).");
+  if ((S.losses_today || 0) >= 2) bad.push("2 losses today. Your rule says stop for the day.");
+  if (now != null && added != null) {
+    const age = now - added;
+    if (age > 90) bad.push(`Signal is ${age} min old; it has probably moved on.`);
+    else if (age > 45) chk.push(`Signal is ${age} min old.`);
+    else if (age >= 0) ok.push(`Fresh signal (${age} min old).`);
+  }
+  if (now != null) {
+    if (now >= mins("14:30")) bad.push("Less than 45 min left before the 3:15 exit.");
+    else if (now < mins("10:00") || now > mins("13:00")) chk.push("Outside your 10 am–1 pm entry time.");
+    else ok.push("Inside your entry time.");
+  }
+  if (t.problems && t.problems.length) bad.push("Fix the problem above before placing.");
+  if (oq == null) chk.push("No live option price yet (log in to Fyers).");
+  if (q && +q.ask > 0 && +q.bid > 0) {
+    const sp = (q.ask - q.bid) / q.ask * 100;
+    if (sp > 4) bad.push(`Very wide gap between buy and sell prices (${sp.toFixed(1)}%).`);
+    else if (sp > 2) chk.push(`Wide gap between buy and sell prices (${sp.toFixed(1)}%).`);
+    else ok.push(`Tight buy/sell gap (${sp.toFixed(1)}%).`);
+  }
+  if (q && q.vol != null) {
+    if (+q.vol < 5000) chk.push(`Few contracts traded today (${(+q.vol).toLocaleString("en-IN")}).`);
+    else ok.push(`Well traded (${(+q.vol).toLocaleString("en-IN")} today).`);
+  }
+  if (oq != null) {
+    const lim = +t.limit;
+    if (oq <= +t.sl) bad.push(`Option (₹${oq}) is already at or below your stop.`);
+    else if (oq > lim * 1.10) bad.push(`Option (₹${oq}) has run more than 10% above your buy price.`);
+    else if (oq > lim * 1.03) chk.push(`Option (₹${oq}) is above your buy price; the order may not fill.`);
+  }
+  if (sq != null && t.stock_entry && t.stock_sl) {
+    const e = +t.stock_entry, r = Math.abs(e - +t.stock_sl);
+    const moved = r ? (t.opt === "PE" ? (e - sq) : (sq - e)) / r : 0;
+    if (moved >= 1) bad.push("Stock has already passed TP1; this move is mostly done.");
+    else if (moved >= 0.5) chk.push(`Stock has already covered ${Math.round(moved * 100)}% of the way to TP1.`);
+  }
+  const grade = bad.length ? ["Avoid", "p-red"] : chk.length ? ["Check first", "p-amber"] : ["Looks good", "p-green"];
+  return {grade, bad, chk, ok};
+}
+function smartHtml(c) {
+  const li = (a, cls) => a.map(x => `<li class="${cls}">${esc(x)}</li>`).join("");
+  return `<div class="smart"><span class="pill ${c.grade[1]}">Smart check: ${c.grade[0]}</span>
+    <ul>${li(c.bad, "bad")}${li(c.chk, "chk")}${li(c.ok.slice(0, c.bad.length || c.chk.length ? 1 : 3), "ok")}</ul></div>`;
+}
+
+let SOUND = (() => { try { return localStorage.getItem("vanar_sound") !== "off"; } catch (e) { return true; } })();
+function toggleSound() { SOUND = !SOUND; try { localStorage.setItem("vanar_sound", SOUND ? "on" : "off"); } catch (e) {} if (SOUND) beep(true); renderSoundBtn(); }
+function renderSoundBtn() { document.getElementById("soundBtn").textContent = SOUND ? "Sound on" : "Sound off"; }
+let AC = null;
+function beep(good) {
+  if (!SOUND) return;
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.18].forEach((d, i) => {
+      const o = AC.createOscillator(), g = AC.createGain();
+      o.frequency.value = good ? (i ? 990 : 660) : (i ? 330 : 440);
+      g.gain.setValueAtTime(0.12, AC.currentTime + d); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + d + 0.16);
+      o.connect(g); g.connect(AC.destination); o.start(AC.currentTime + d); o.stop(AC.currentTime + d + 0.17);
+    });
+  } catch (e) {}
+}
+function events(papers) {
+  const ev = [];
+  papers.forEach(t => {
+    const p = t.paper, name = `${t.stock} ${t.strike} ${t.opt}`;
+    ev.push({id: t.id + ":open", t: p.opened, kind: "info", text: `${name}: paper buy at ₹${p.entry}, stop ₹${p.sl}, target ₹${p.target}.`});
+    const risk = +p.entry - +p.sl;
+    for (let k = 1; k <= (+p.step || 0); k++) {
+      const newStop = k === 1 ? +p.entry : +(+p.entry + (k - 1) * risk).toFixed(2);
+      ev.push({id: `${t.id}:tp${k}`, t: "", kind: "good", text: `${name} reached TP${k}. Stop moved up to ₹${newStop}${k === 1 ? " (your buy price, so no loss now)" : ""}.`});
+    }
+    if (!p.open) {
+      const pl = +p.pnl || 0;
+      ev.push({id: t.id + ":close", t: p.closed, kind: pl >= 0 ? "good" : "bad",
+               text: `${name} closed: ${p.reason} at ₹${p.exit}. ${pl >= 0 ? "Profit" : "Loss"} ₹${Math.abs(pl).toFixed(0)}.`});
+    } else if (p.ltp != null) {
+      const stop = +(p.stop ?? p.sl), tg = +p.target, lp = +p.ltp, span = tg - stop;
+      if (span > 0 && lp - stop <= span * 0.15) ev.push({id: t.id + ":nearsl:" + stop, t: "", kind: "bad", text: `${name} is close to its stop (now ₹${lp}, stop ₹${stop}).`});
+      if (span > 0 && tg - lp <= span * 0.15) ev.push({id: t.id + ":neartg", t: "", kind: "good", text: `${name} is close to its target (now ₹${lp}, target ₹${tg}).`});
+    }
+  });
+  return ev;
+}
+let SEEN = null;
+function renderAlerts(papers) {
+  const ev = events(papers);
+  document.getElementById("alertBox").style.display = ev.length ? "block" : "none";
+  renderSoundBtn();
+  const key = "vanar_seen_" + S.today;
+  if (SEEN === null) { try { SEEN = new Set(JSON.parse(localStorage.getItem(key) || "[]")); } catch (e) { SEEN = new Set(); } }
+  const fresh = ev.filter(e => !SEEN.has(e.id) && !e.id.endsWith(":open"));
+  fresh.forEach(e => { SEEN.add(e.id); show(e.text, e.kind === "bad" ? "err" : "ok"); });
+  if (fresh.length) { beep(!fresh.some(e => e.kind === "bad")); try { localStorage.setItem(key, JSON.stringify([...SEEN])); } catch (e) {} }
+  ev.forEach(e => SEEN.add(e.id));
+  const col = {good: "var(--green)", bad: "var(--red)", info: "var(--blue)"};
+  document.getElementById("alertFeed").innerHTML = ev.slice().reverse().map(e =>
+    `<li><span class="t">${esc(e.t || "")}</span><span class="dotc" style="background:${col[e.kind]}"></span><span>${esc(e.text)}</span></li>`).join("");
+}
+function renderSummary(papers) {
+  const closed = papers.filter(t => !t.paper.open), open = papers.filter(t => t.paper.open);
+  const late = (S.market.hhmm || "") >= "15:15";
+  const box = document.getElementById("sumBox");
+  if (!closed.length || (open.length && !late)) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  const pls = closed.map(t => +t.paper.pnl || 0), tot = pls.reduce((a, b) => a + b, 0), wins = pls.filter(x => x > 0).length;
+  const holds = closed.map(t => (mins(t.paper.closed) ?? 0) - (mins(t.paper.opened) ?? 0)).filter(x => x >= 0);
+  const avgHold = holds.length ? Math.round(holds.reduce((a, b) => a + b, 0) / holds.length) : null;
+  const by = r => closed.filter(t => (t.paper.reason || "").startsWith(r));
+  const tg = by("Target"), tr = by("Trailing"), sl = by("Stop hit"), eod = by("Closed at 3:15"), you = by("Exited by you");
+  const sumOf = a => a.reduce((s, t) => s + (+t.paper.pnl || 0), 0);
+  document.getElementById("sumSub").textContent = open.length ? "Final once the open trade closes at 3:15" : "All paper trades for today are closed";
+  document.getElementById("sumGrid").innerHTML = [
+    ["Trades", closed.length], ["Won", `${wins} of ${closed.length}`], ["Profit / loss", pnl(tot, 0)],
+    ["Average hold", avgHold != null ? avgHold + " min" : "—"]].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  const L = [];
+  if (tg.length) L.push(`Target hit on ${tg.length} trade${tg.length > 1 ? "s" : ""} (${pnl(sumOf(tg), 0)}).`);
+  if (tr.length) L.push(`The step trail locked in profit on ${tr.length} trade${tr.length > 1 ? "s" : ""} (${pnl(sumOf(tr), 0)}).`);
+  if (sl.length) L.push(`Stop hit on ${sl.length} trade${sl.length > 1 ? "s" : ""} (${pnl(sumOf(sl), 0)}).`);
+  if (eod.length) L.push(`${eod.length} trade${eod.length > 1 ? "s were" : " was"} closed at 3:15 without reaching stop or target (${pnl(sumOf(eod), 0)}).`);
+  if (you.length) L.push(`You closed ${you.length} by hand (${pnl(sumOf(you), 0)}).`);
+  const best = closed.slice().sort((a, b) => b.paper.pnl - a.paper.pnl)[0];
+  if (best && best.paper.pnl > 0) L.push(`Best: ${esc(best.stock)} ${esc(best.strike)} ${esc(best.opt)} (${pnl(best.paper.pnl, 0)}).`);
+  L.push(tot >= 2000 ? "Today met your ₹2,000 goal." : `Today was ₹${Math.round(2000 - tot).toLocaleString("en-IN")} short of your ₹2,000 goal.`);
+  document.getElementById("sumLessons").innerHTML = L.map(x => `<li>${x}</li>`).join("");
+}
+function renderCap() {
+  const lost = (S.losses_today || 0) >= 2, full = S.placed >= S.cap;
+  const b = document.getElementById("capBanner");
+  b.className = "banner " + (lost ? "red" : "amber");
+  b.style.display = lost || full ? "block" : "none";
+  document.getElementById("capText").innerHTML = lost ? 'Two losses today. <span>Your rule says stop trading for the day.</span>'
+    : full ? `Both trades for today are used. <span>Place stays locked until tomorrow.</span>` : "";
+}
+
 function render() {
   if (!S) return;
+  renderCap();
   document.getElementById("loginBanner").style.display = S.login_missing ? "block" : "none";
   document.getElementById("symBanner").style.display = S.symbols_loaded ? "none" : "block";
   document.body.className = S.practice ? "practice" : "live";
@@ -493,7 +665,8 @@ function render() {
           <div style="margin-top:4px">Option ${priced("o:" + t.id, oq)}</div>${optx(LIVE.qx && LIVE.qx[t.symbol])}${stockFlag(t, sq)}</td>
       <td data-l="Status">${tradePill(t.status)}${t.order_id ? `<div class="ticker">#${esc(t.order_id)}</div>` : ""}
           ${t.live ? `<div class="note ${t.alert ? "err" : "good"}">${esc(t.live)}</div>` : ""}
-          ${t.problems.length && ready ? `<div class="note err">${esc(t.problems.join("; "))}</div>` : ""}</td>
+          ${t.problems.length && ready ? `<div class="note err">${esc(t.problems.join("; "))}</div>` : ""}
+          ${ready ? smartHtml(smartCheck(t, sq, oq, LIVE.qx && LIVE.qx[t.symbol])) : ""}</td>
       <td class="act">${ready ? `<div><button class="place" ${can ? "" : "disabled"} onclick="placeTrade('${t.id}')">Place</button>
           <div style="margin-top:6px"><button class="plain sm" style="width:100%" onclick="skip('${t.id}')">Skip</button></div></div>` : ""}</td></tr>`;
   });
@@ -513,6 +686,31 @@ function render() {
       <td data-l="Status">${p.open ? '<span class="pill p-blue">Open</span>' : `<span class="pill ${pl >= 0 ? "p-green" : "p-red"}">${esc(p.reason)}</span>`}</td>
       <td class="act">${p.open ? `<div><button class="plain sm" onclick="paperExit('${t.id}')">Exit (paper)</button></div>` : ""}</td></tr>`;
   }).join("");
+  renderAlerts(papers);
+  renderSummary(papers);
+}
+
+// live step trail helper: suggests, never acts. Each move needs your press and OK.
+function liveTrail(p) {
+  const t = (S.trades || []).find(x => x.symbol === p.symbol && x.status === "placed" && x.sent);
+  if (!t) return "";
+  const avg = +(p.buyAvg ?? p.netAvg), R = +t.sent.stopLoss, lp = +p.ltp, qty = +p.netQty;
+  if (!(R > 0) || !(lp > 0) || !(avg > 0)) return "";
+  const tgt = avg + +t.sent.takeProfit, step = Math.min(3, Math.floor((lp - avg) / R));
+  const k = "live:" + p.id + ":" + step;
+  if (step >= 1 && !SEEN_LIVE.has(k)) { SEEN_LIVE.add(k); show(`${p.symbol} reached TP${step} (₹${(avg + step * R).toFixed(2)}).`, "ok"); beep(true); }
+  if (step < 1) return `<div class="mut" style="margin-top:6px">TP1 at ₹${(avg + R).toFixed(2)} · then move stop to your buy price</div>`;
+  if (step === 1 || avg + R >= tgt) return `<div class="note good">Reached TP1. Your rule: move the stop to your buy price (₹${avg.toFixed(2)}).
+      <div style="margin-top:6px"><button class="plain sm" onclick="trailLive('${esc(p.id)}', ${avg})">Move stop to ₹${avg.toFixed(2)}</button></div></div>`;
+  const lock = (avg + (step - 1) * R), gain = (lock - avg) * qty;
+  return `<div class="note good">Reached TP${step}. Your rule moves the stop to ₹${lock.toFixed(2)}, but Fyers' API can't put a stop above your buy price.
+      Press Exit to take the profit now (about ₹${Math.round((lp - avg) * qty).toLocaleString("en-IN")}), or drag the stop to ₹${lock.toFixed(2)} in the Fyers app (that locks about ₹${Math.round(gain).toLocaleString("en-IN")}).</div>`;
+}
+const SEEN_LIVE = new Set();
+async function trailLive(id, avg) {
+  if (!confirm(`Move the stop on ${id} to your buy price ₹${avg}? The target stays as it is.`)) return;
+  const r = await api("/api/legs", {id, avg, sl: avg, target: ""});
+  show(r.ok ? r.message : r.error, r.ok ? "ok" : "err"); setTimeout(refreshLive, 1500);
 }
 
 function renderLive() {
@@ -525,7 +723,7 @@ function renderLive() {
     const pl = +(p.pl ?? 0);
     return `<tr><td class="first"><div class="sym">${esc(p.symbol)}</div></td><td class="r" data-l="Qty">${esc(p.netQty)}</td>
       <td class="r" data-l="Avg buy">${esc(p.buyAvg ?? p.netAvg)}</td>
-      <td class="r" data-l="Now">${priced("lp:" + p.id, p.ltp)}</td><td class="r" data-l="Profit / loss"><b class="px${fx("lpl:" + p.id, pl)}">${pnl(pl)}</b></td>
+      <td class="r" data-l="Now">${priced("lp:" + p.id, p.ltp)}</td><td class="r" data-l="Profit / loss"><b class="px${fx("lpl:" + p.id, pl)}">${pnl(pl)}</b>${open && S ? liveTrail(p) : ""}</td>
       <td data-l="Move stop / target">${open ? `<div class="row" style="flex-wrap:nowrap"><input placeholder="new stop" id="sl_${esc(p.id)}" style="width:96px">
           <input placeholder="new target" id="tg_${esc(p.id)}" style="width:96px">
           <button class="plain sm" onclick="legs('${esc(p.id)}', ${+(p.buyAvg ?? p.netAvg)})">Update</button></div>` : ""}</td>

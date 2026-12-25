@@ -525,9 +525,9 @@ def change_legs(pid, avg, new_sl, new_tg):
     avg = float(avg)
     if new_sl not in (None, ""):
         off = round_tick(avg - float(new_sl))
-        if off <= 0:
-            raise RuntimeError("Fyers measures the stop as points below your buy price, so it can't go to or above "
-                               f"your buy price ({avg}). Use Exit to lock in profit instead.")
+        if off < 0:
+            raise RuntimeError(f"Fyers' API only lets the stop sit at or below your buy price (₹{avg}). "
+                               "To lock in profit above it, press Exit, or drag the stop in the Fyers app.")
         data["stopLoss"] = off
     if new_tg not in (None, ""):
         off = round_tick(float(new_tg) - avg)
